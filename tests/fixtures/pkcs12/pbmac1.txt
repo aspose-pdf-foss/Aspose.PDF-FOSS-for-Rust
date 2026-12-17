@@ -1,0 +1,4 @@
+# canonical: refuses — CryptographicException: The certificate data cannot be read with the provided password, the password may be incorrect. — it too lacks PBMAC1, and calls it a wrong password
+# T9: PBMAC1 (RFC 9579) integrity — not implemented
+password|pass123
+expect|refused|unsupported

@@ -42,6 +42,17 @@ impl OutlineItemCollection {
         self.0.borrow_mut().item.as_mut().expect("outline item").carried_action = Some(value);
     }
 
+    /// The `/C` colour this bookmark was opened with, written back on
+    /// save.
+    pub(crate) fn carried_colour(&self) -> Option<[f64; 3]> {
+        self.0.borrow().item.as_ref().expect("outline item").carried_colour
+    }
+
+    /// Record the `/C` colour a loaded bookmark carried.
+    pub(crate) fn set_carried_colour(&self, value: [f64; 3]) {
+        self.0.borrow_mut().item.as_mut().expect("outline item").carried_colour = Some(value);
+    }
+
     pub(crate) fn link(&self) -> &Link {
         &self.0
     }

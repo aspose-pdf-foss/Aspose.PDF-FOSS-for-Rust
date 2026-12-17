@@ -1,0 +1,3 @@
+TWO OCCURRENCES, ONE DISTINCT VALUE — still corrupted by the
+canonical, which is what shows the discriminator is DISTINCT VALUES and not
+occurrences. This is also the realistic case: a bookmark named `Résumé`.

@@ -1,0 +1,22 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="colours.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <square page="0" color="#010203" date="D:20261116103000+01'00'" flags="print" name="a1" rect="10,700,60,740" creationdate="D:20261116100000+01'00'">
+      <contents>rgb</contents>
+    </square>
+    <square page="0" color="#80" date="D:20261116103000+01'00'" flags="print" name="a2" rect="70,700,120,740" creationdate="D:20261116100000+01'00'">
+      <contents>gray</contents>
+    </square>
+    <square page="0" color="#1A334D66" date="D:20261116103000+01'00'" flags="print" name="a3" rect="130,700,180,740" creationdate="D:20261116100000+01'00'">
+      <contents>cmyk</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a4" rect="190,700,240,740" creationdate="D:20261116100000+01'00'">
+      <contents>no colour</contents>
+    </square>
+    <square page="0" color="#000000" date="D:20261116103000+01'00'" flags="print" name="a5" rect="250,700,300,740" creationdate="D:20261116100000+01'00'" interior-color="#1A334D66">
+      <contents>interior cmyk</contents>
+    </square>
+  </annots>
+</xfdf>

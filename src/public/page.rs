@@ -316,6 +316,7 @@ impl Page {
                 leaf_id: self.leaf_ref(),
                 content: crate::public::page_edits::image_draw_ops(&name, rect, clip),
                 fonts: Vec::new(),
+                            stamp: None,
             },
         );
         Ok(())

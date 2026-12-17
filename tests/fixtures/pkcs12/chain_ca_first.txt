@@ -1,0 +1,4 @@
+# canonical: signs with it and embeds this certificate; VALID
+# T4: CA certificate BEFORE the leaf, no localKeyId — assembled by hand
+password|pass123
+expect|identity|CN=fixture-leaf|fa27b7a9637822292b4b6b3262667e9f080098289f50be2de7819206c6f3f3a6|b47c41f2ce611bc8beefa6cb17a6da3d8c964727f2225254236cfab87607e858

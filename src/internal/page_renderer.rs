@@ -188,11 +188,20 @@ pub fn render(
     }
     let leaf = &leaves[page_index as usize];
 
-    let scale = target_dpi / 72.0;
     let width_pdf = leaf.media_box[2] - leaf.media_box[0];
     let height_pdf = leaf.media_box[3] - leaf.media_box[1];
-    let width = ((width_pdf * scale).round() as i64).max(1) as u32;
-    let height = ((height_pdf * scale).round() as i64).max(1) as u32;
+    // A page turned by /Rotate 90 or 270 is displayed landscape: the
+    // device width takes the page's y-extent and the height its
+    // x-extent. Each extent is scaled as extent * dpi / 72 and CEILED,
+    // so a fractional extent keeps its last row, with an epsilon so an
+    // exact integer product does not ceil up on float noise.
+    let (extent_w, extent_h) = match leaf.rotation {
+        90 | 270 => (height_pdf, width_pdf),
+        _ => (width_pdf, height_pdf),
+    };
+    let device = |extent: f64| (((extent * target_dpi / 72.0) - 1e-6).ceil() as i64).max(1) as u32;
+    let width = device(extent_w);
+    let height = device(extent_h);
 
     let mut raster = Raster {
         pixels: vec![0u8; (width as usize) * (height as usize) * 4],

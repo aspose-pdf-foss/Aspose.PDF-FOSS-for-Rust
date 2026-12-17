@@ -47,6 +47,20 @@ pub(crate) struct AnnotationBase {
     /// does not name, kept so a page rewrite does not strip them. Empty
     /// for an annotation built in memory — there is nothing to carry.
     pub(crate) carried: Vec<(Vec<u8>, crate::internal::objects::Value)>,
+    /// The common properties as a loaded annotation was read with them.
+    /// The save path writes a property from the model only when it no
+    /// longer equals this, and otherwise the entry the file had
+    /// (`annotation_io` trap 2). `None` for an annotation built in memory.
+    pub(crate) loaded: Option<LoadedCommon>,
+}
+
+/// The common properties of a loaded annotation, as read.
+#[derive(Clone, PartialEq)]
+pub(crate) struct LoadedCommon {
+    pub(crate) color: Color,
+    pub(crate) flags: AnnotationFlags,
+    pub(crate) modified: DateTime,
+    pub(crate) border: Border,
 }
 
 impl AnnotationBase {
@@ -70,6 +84,7 @@ impl AnnotationBase {
             page_index: 0,
             modified: DateTime::default(),
             carried: Vec::new(),
+            loaded: None,
         }
     }
 }
@@ -97,6 +112,11 @@ pub(crate) mod sealed {
         /// Lets the common save path add the markup entries (§12.5.6.2
         /// — /T, /Subj, /RC, /RT, /CA) once instead of seventeen times.
         fn markup_base(&self) -> Option<&crate::public::markup_annotation::MarkupBase> {
+            None
+        }
+        /// The shared markup base, mutably — for the editor's author
+        /// rename, which reaches annotations through the trait object.
+        fn markup_base_mut(&mut self) -> Option<&mut crate::public::markup_annotation::MarkupBase> {
             None
         }
         /// The shared text-markup base, for the four subtypes that
@@ -325,7 +345,9 @@ pub trait Annotation: sealed::HasBase {
         &self.base().full_name
     }
 
-    /// The 0-based index of the page this annotation belongs to.
+    /// The number of the page this annotation is on, counted from 1 —
+    /// for an annotation read from a document as for one placed on a
+    /// page; 0 for one on no page yet.
     fn page_index(&self) -> i32 {
         self.base().page_index
     }
@@ -361,13 +383,68 @@ impl LoadedAnnotation {
         annotation_type: AnnotationType,
         rect: Rectangle,
         data: crate::internal::annotation_io::AnnotData,
+        page_number: i32,
     ) -> Self {
         let mut base = AnnotationBase::new(rect);
         base.contents = data.contents;
         base.name = data.name;
+        base.page_index = page_number;
+        read_common(&mut base, &data.carried);
         base.carried = data.carried;
         Self { base, annotation_type }
     }
+}
+
+/// The common properties (§12.5.2, Table 164) a loaded annotation's
+/// dictionary states, into the model — what the file says, not the
+/// model's defaults (`annotation_io` trap 1) — and remembered as read.
+fn read_common(base: &mut AnnotationBase, entries: &[(Vec<u8>, crate::internal::objects::Value)]) {
+    use crate::internal::objects::Value;
+    let get = |key: &[u8]| entries.iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v);
+    let number = |v: &Value| match v {
+        Value::Integer(n) => Some(*n as f64),
+        Value::Real(r) => Some(*r),
+        _ => None,
+    };
+    // /C: no components is no colour; one is grey, three RGB, four CMYK.
+    if let Some(Value::Array(c)) = get(b"C") {
+        let c: Vec<f64> = c.iter().filter_map(number).collect();
+        base.color = match c.as_slice() {
+            [g] => Color::from_rgb(*g, *g, *g),
+            [r, g, b] => Color::from_rgb(*r, *g, *b),
+            [c, m, y, k] => Color::from_rgb((1.0 - c) * (1.0 - k), (1.0 - m) * (1.0 - k), (1.0 - y) * (1.0 - k)),
+            _ => Color::empty(),
+        };
+    }
+    if let Some(Value::String(m)) = get(b"M") {
+        base.modified = DateTime::from_pdf_date(&crate::internal::text_string::decode(m));
+    }
+    // A bit field (Table 165); the model holds one flag at a time, so a
+    // combination is left to the carried entry (trap 3).
+    if let Some(Value::Integer(f)) = get(b"F") {
+        if let Some(flag) = AnnotationFlags::from_single(*f) {
+            base.flags = flag;
+        }
+    }
+    if let Some(Value::Name(state)) = get(b"AS") {
+        base.active_state = String::from_utf8_lossy(state).into_owned();
+    }
+    // /BS /W supersedes /Border's third number; with neither, the
+    // default border is one point wide (Table 164).
+    let width = match (get(b"BS"), get(b"Border")) {
+        (Some(Value::Dict(bs)), _) if bs.iter().any(|(k, _)| k.as_slice() == b"W") => {
+            bs.iter().find(|(k, _)| k.as_slice() == b"W").and_then(|(_, v)| number(v))
+        }
+        (_, Some(Value::Array(b))) => b.get(2).and_then(number),
+        _ => None,
+    };
+    base.border.set_width(width.unwrap_or(1.0).round() as i32);
+    base.loaded = Some(LoadedCommon {
+        color: base.color,
+        flags: base.flags,
+        modified: base.modified,
+        border: base.border.clone(),
+    });
 }
 
 impl LoadedAnnotation {

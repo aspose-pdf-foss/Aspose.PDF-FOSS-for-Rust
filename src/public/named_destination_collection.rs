@@ -17,6 +17,9 @@ pub struct NamedDestinationCollection {
     /// Set when mutated, so `Document::save` knows to (re)write the
     /// `/Names /Dests` name tree.
     dirty: bool,
+    /// Whether a destination was REMOVED — its entry stays in the file
+    /// unless the save compacts; measured.
+    removed: bool,
 }
 
 impl NamedDestinationCollection {
@@ -38,8 +41,17 @@ impl NamedDestinationCollection {
     /// Remove the destination stored under `name`. No-op when
     /// absent.
     pub fn remove(&mut self, name: &str) {
+        let before = self.entries.len();
         self.entries.retain(|(n, _)| n != name);
+        if self.entries.len() != before {
+            self.removed = true;
+        }
         self.dirty = true;
+    }
+
+    /// Whether a destination was removed since load.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed
     }
 
     /// Whether the collection has been mutated since load.

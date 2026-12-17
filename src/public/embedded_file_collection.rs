@@ -27,6 +27,10 @@ pub struct EmbeddedFileCollection {
     /// Set when mutated, so `Document::save` knows to (re)write the
     /// `/Names /EmbeddedFiles` name tree.
     dirty: bool,
+    /// Whether an entry was REMOVED. A removed file's stream — the
+    /// whole embedded payload — stays in the file unless the save
+    /// rewrites by reachability; measured.
+    removed: bool,
 }
 
 impl EmbeddedFileCollection {
@@ -50,21 +54,37 @@ impl EmbeddedFileCollection {
 
     /// Remove the entry with the given key. No-op when absent.
     pub fn delete_by_key(&mut self, key: &str) {
+        let before = self.entries.len();
         self.entries.retain(|(k, _)| k != key);
         self.dirty = true;
+        if self.entries.len() != before {
+            self.removed = true;
+        }
     }
 
     /// Remove the entry whose specification has the given name.
     /// No-op when absent.
     pub fn delete_by_name(&mut self, name: &str) {
+        let before = self.entries.len();
         self.entries.retain(|(_, f)| f.name() != name);
         self.dirty = true;
+        if self.entries.len() != before {
+            self.removed = true;
+        }
     }
 
     /// Remove every entry.
     pub fn delete_all(&mut self) {
+        if !self.entries.is_empty() {
+            self.removed = true;
+        }
         self.entries.clear();
         self.dirty = true;
+    }
+
+    /// Whether an entry was removed since load — see the field.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed
     }
 
     /// Whether the collection has been mutated since load.

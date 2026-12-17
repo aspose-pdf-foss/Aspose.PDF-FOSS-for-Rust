@@ -137,6 +137,13 @@ impl WidgetAnnotation {
         }
     }
 
+    /// A widget read from a document: where it sits, and on which page.
+    pub(crate) fn loaded(rect: crate::public::rectangle::Rectangle, page_index: i32) -> Self {
+        let mut base = AnnotationBase::new(rect);
+        base.page_index = page_index;
+        Self { base, widget: WidgetBase::new() }
+    }
+
     /// The name of the widget's checked ("on") appearance state, or
     /// an empty string when the widget has none.
     pub fn get_checked_state_name(&self) -> String {

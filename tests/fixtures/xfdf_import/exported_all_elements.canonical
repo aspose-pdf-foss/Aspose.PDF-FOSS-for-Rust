@@ -1,0 +1,32 @@
+# Expected records for the xfdf_import freeze gate.
+#
+# One record per line, fields separated by a TAB:
+#   <element>  <page_index>  a:<name>=<value> ...  c:<child>=<text> ...
+#
+# Attributes are sorted by name and their values are DECODED — the entity
+# and character-reference handling is pinned here rather than implied.
+# Inside a value, a tab is written \t, a newline \n and a backslash \\,
+# so a literal tab in an attribute survives this format.
+#
+# A sole line "!refused" means the reader must REFUSE the document. An
+# empty file (no data lines at all) means it must read it and produce no
+# records — a distinction zero lines alone cannot carry, which is what
+# writing the gate driver against this format exposed.
+#
+# DECLARED DIVERGENCE: the canonical refuses the whole document because our fileattachment carries no <data>; this reader accepts it, symmetric with our own export's v1 scope.
+text	0	a:color=#FFFF00	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:icon=Comment	a:name=a1	a:page=0	a:rect=50,700,75,725	a:subject=Note subject	a:title=Alice	c:contents=A sticky note body
+square	0	a:color=#FF0000	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:interior-color=#ADD8E6	a:name=a2	a:opacity=0.75	a:page=0	a:rect=100,600,250,680	a:title=Bob	a:width=3	c:contents=A square
+circle	0	a:color=#008000	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:interior-color=#FFC0CB	a:name=a3	a:page=0	a:rect=300,600,420,680	a:title=Bob	c:contents=A circle
+line	0	a:color=#0000FF	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:end=290,550	a:flags=print	a:head=OpenArrow	a:name=a4	a:page=0	a:rect=50,500,300,560	a:start=60,510	a:tail=ClosedArrow	a:title=Carol	c:contents=A line
+highlight	0	a:color=#FFA500	a:coords=50,470,200,470,50,450,200,450	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a5	a:page=0	a:rect=50,450,200,470	a:title=Dave	c:contents=Highlighted
+underline	0	a:color=#00FFFF	a:coords=50,440,200,440,50,420,200,420	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a6	a:page=0	a:rect=50,420,200,440	a:title=Ivan	c:contents=Underlined
+strikeout	0	a:color=#FF00FF	a:coords=50,410,200,410,50,390,200,390	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a7	a:page=0	a:rect=50,390,200,410	a:title=Judy	c:contents=Struck out
+squiggly	0	a:color=#808080	a:coords=50,380,200,380,50,360,200,360	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a8	a:page=0	a:rect=50,360,200,380	a:title=Ken	c:contents=Squiggly
+freetext	0	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a9	a:page=0	a:rect=50,280,300,340	a:title=Erin	c:contents=Free text body	c:defaultappearance= 0 0 0 rg /Helv 12.000 Tf	c:defaultstyle=font: Helv 12pt;color: #000000
+ink	0	a:color=#800080	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a10	a:page=0	a:rect=50,230,150,270	a:title=Frank	c:contents=Ink scribble	c:points=60,240;90,260;120,240	c:points=130,240;145,255
+polygon	0	a:color=#A52A2A	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a11	a:page=0	a:rect=210,160,320,230	a:title=Grace	c:contents=A polygon	c:points=210,160;320,160;265,230
+polyline	0	a:color=#000080	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a12	a:page=0	a:rect=340,160,520,230	a:title=Leo	c:contents=A polyline	c:points=340,160;430,230;520,160
+stamp	0	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a13	a:page=0	a:rect=50,90,190,140	a:title=Heidi	c:contents=A stamp
+caret	0	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a14	a:page=0	a:rect=210,90,240,120	a:title=Mallory	c:contents=A caret
+fileattachment	0	a:creation=D:20261116100000+01'00'	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:file=payload.txt	a:flags=print	a:modification=D:20261116103000+01'00'	a:name=a15	a:page=0	a:rect=300,90,320,110	a:size=16	a:title=Rupert	c:contents=see attachment
+redact	0	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a16	a:overlay-text=	a:page=0	a:rect=400,90,500,120	a:title=Nadia	c:contents=A redaction

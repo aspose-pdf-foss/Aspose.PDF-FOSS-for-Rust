@@ -11,11 +11,11 @@
 
 use std::collections::HashMap;
 
+use super::page_structure;
 use super::content_stream::{self, Operation, Value as CsValue};
-use super::flate;
-use super::objects::{self, Value};
+use super::objects::Value;
 use super::pdf_writer_incremental::{self, DirtyObject};
-use super::{trailer, xref};
+use super::trailer;
 
 /// One redaction request: remove text inside `rect` on page `leaf_id`.
 pub(crate) struct RedactRequest {
@@ -34,7 +34,7 @@ pub(crate) fn apply(bytes: &[u8], requests: &[RedactRequest]) -> Option<Vec<u8>>
     }
     let tr = trailer::parse(bytes).ok()?;
     let _ = tr; // trailer presence is the parse-validity gate
-    let objs = build_objs(bytes);
+    let objs = page_structure::objects_by_id(bytes);
 
     // Group rects by page leaf.
     let mut by_page: HashMap<u32, Vec<[f64; 4]>> = HashMap::new();
@@ -55,7 +55,7 @@ pub(crate) fn apply(bytes: &[u8], requests: &[RedactRequest]) -> Option<Vec<u8>>
         let fonts = resolve_fonts(&objs, page_dict);
 
         // Resolve /Contents to a list of (object id, gen) content streams.
-        let stream_ids = content_stream_ids(page_dict);
+        let stream_ids = page_structure::content_stream_ids(page_dict);
         if stream_ids.is_empty() {
             continue;
         }
@@ -65,7 +65,7 @@ pub(crate) fn apply(bytes: &[u8], requests: &[RedactRequest]) -> Option<Vec<u8>>
                 Some(Value::Stream { dict, body }) => (dict.clone(), body.clone()),
                 _ => continue,
             };
-            let decoded = match decode_stream(&sdict, &raw_body) {
+            let decoded = match page_structure::decode_stream(&sdict, &raw_body) {
                 Some(d) => d,
                 None => continue, // unsupported filter — leave untouched
             };
@@ -107,27 +107,6 @@ pub(crate) fn apply(bytes: &[u8], requests: &[RedactRequest]) -> Option<Vec<u8>>
 
 // ---- /Contents + /Resources resolution -------------------------------
 
-/// The object ids (and generations) of the page's content stream(s),
-/// in order. Handles a single `/Contents` Ref and an array of Refs.
-fn content_stream_ids(page_dict: &[(Vec<u8>, Value)]) -> Vec<(u32, u16)> {
-    let mut out = Vec::new();
-    let contents = match dict_get(page_dict, b"Contents") {
-        Some(v) => v,
-        None => return out,
-    };
-    match contents {
-        Value::Ref { id, gen } => out.push((id, gen)),
-        Value::Array(items) => {
-            for it in items {
-                if let Value::Ref { id, gen } = it {
-                    out.push((id, gen));
-                }
-            }
-        }
-        _ => {}
-    }
-    out
-}
 
 /// Resolve the page's `/Resources /Font` dict, following `/Parent`
 /// inheritance. Returns the font subdictionary (name → font dict / ref).
@@ -137,9 +116,9 @@ fn resolve_fonts(
 ) -> Option<Vec<(Vec<u8>, Value)>> {
     let mut current = page_dict.to_vec();
     for _ in 0..16 {
-        if let Some(res_v) = dict_get(&current, b"Resources") {
+        if let Some(res_v) = page_structure::dict_get(&current, b"Resources") {
             let res = resolve_dict(objs, &res_v)?;
-            let font_v = dict_get(&res, b"Font")?;
+            let font_v = page_structure::dict_get(&res, b"Font")?;
             let fonts = resolve_dict(objs, &font_v)?;
             // Pre-resolve each font entry's Ref to its dict so the
             // advance pass sees concrete `/BaseFont` + `/Widths`.
@@ -152,7 +131,7 @@ fn resolve_fonts(
                 .collect();
             return Some(resolved);
         }
-        let parent_v = dict_get(&current, b"Parent")?;
+        let parent_v = page_structure::dict_get(&current, b"Parent")?;
         current = resolve_dict(objs, &parent_v)?;
     }
     None
@@ -160,34 +139,6 @@ fn resolve_fonts(
 
 // ---- Stream decode ---------------------------------------------------
 
-/// Decode a content-stream body, applying a `/FlateDecode` filter when
-/// present (single Name or all-Flate array). Returns `None` for any
-/// other filter (the stream is then left untouched).
-fn decode_stream(dict: &[(Vec<u8>, Value)], body: &[u8]) -> Option<Vec<u8>> {
-    match dict_get(dict, b"Filter") {
-        None => Some(body.to_vec()),
-        Some(Value::Name(n)) => {
-            if n == b"FlateDecode" {
-                flate::decode(body).ok()
-            } else {
-                None
-            }
-        }
-        Some(Value::Array(items)) => {
-            let mut raw = body.to_vec();
-            for f in &items {
-                match f {
-                    Value::Name(n) if n == b"FlateDecode" => {
-                        raw = flate::decode(&raw).ok()?;
-                    }
-                    _ => return None,
-                }
-            }
-            Some(raw)
-        }
-        _ => None,
-    }
-}
 
 // ---- Redaction pass over the operator list ---------------------------
 
@@ -464,13 +415,13 @@ fn configure_font(tf: &Operation, fonts: Option<&Vec<(Vec<u8>, Value)>>) -> PosF
         Value::Dict(d) => d.clone(),
         _ => return pos,
     };
-    if let Some(Value::Name(bf)) = dict_get(&font_dict, b"BaseFont") {
+    if let Some(Value::Name(bf)) = page_structure::dict_get(&font_dict, b"BaseFont") {
         pos.base_font = String::from_utf8_lossy(&bf).into_owned();
     }
-    if let Some(Value::Integer(fc)) = dict_get(&font_dict, b"FirstChar") {
+    if let Some(Value::Integer(fc)) = page_structure::dict_get(&font_dict, b"FirstChar") {
         pos.first_char = fc;
     }
-    if let Some(Value::Array(items)) = dict_get(&font_dict, b"Widths") {
+    if let Some(Value::Array(items)) = page_structure::dict_get(&font_dict, b"Widths") {
         pos.widths = items
             .iter()
             .map(|it| match it {
@@ -485,23 +436,7 @@ fn configure_font(tf: &Operation, fonts: Option<&Vec<(Vec<u8>, Value)>>) -> PosF
 
 // ---- Shared object helpers -------------------------------------------
 
-fn build_objs(bytes: &[u8]) -> HashMap<u32, Value> {
-    let mut objs = HashMap::new();
-    if let Ok(table) = xref::parse(bytes) {
-        for entry in &table.entries {
-            if let xref::Entry::InUse { id, offset, .. } = *entry {
-                if let Ok(o) = objects::parse_object(bytes, offset as usize) {
-                    objs.insert(id, o.value);
-                }
-            }
-        }
-    }
-    objs
-}
 
-fn dict_get(dict: &[(Vec<u8>, Value)], key: &[u8]) -> Option<Value> {
-    dict.iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v.clone())
-}
 
 /// Resolve a value to a dictionary's entry list, following one level of
 /// indirection.

@@ -1,0 +1,4 @@
+# canonical: refuses — NotSupportedException: The selected digest algorithm is not supported for ECDSA digital signature.
+# an EC P-256 key
+password|pass123
+expect|refused|key_not_rsa

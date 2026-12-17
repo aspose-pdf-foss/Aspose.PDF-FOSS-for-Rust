@@ -1,0 +1,4 @@
+# canonical: signs with it and embeds this certificate; VALID
+# openssl default: PBES2/PBKDF2-SHA256/AES-256, SHA-256 MAC
+password|pass123
+expect|identity|CN=fixture-rsa2048|b16df933e80bf0d19c52a6b498789e4235243d948da8ff8f17f20587ac456310|c435478e776b323c79645ee5769b56f99f6a8856f8e2b831a28dc5d1b2e8d05d

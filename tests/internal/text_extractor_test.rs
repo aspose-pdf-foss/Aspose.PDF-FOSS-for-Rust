@@ -27,6 +27,9 @@ mod flate;
 #[path = "../../src/internal/xref.rs"]
 mod xref;
 
+#[path = "../../src/internal/trailer.rs"]
+mod trailer;
+
 #[path = "../../src/internal/objects.rs"]
 mod objects;
 
@@ -152,4 +155,50 @@ fn parse_with_key_extracts_encrypted_text() {
     assert!(text_extractor::parse(&pdf).is_err());
     // An empty / wrong-length key fails decryption.
     assert!(text_extractor::parse_with_key(&pdf, &[]).is_err());
+}
+
+/// A one-page PDF drawing "Hello", plus `extra` (an indirect object 6)
+/// and `trailer_extra` appended inside the trailer dictionary.
+fn hello_pdf_with(extra: &str, trailer_extra: &str) -> Vec<u8> {
+    let content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        extra.to_string(),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref_at = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for off in offsets {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {} /Root 1 0 R{trailer_extra} >>\nstartxref\n{xref_at}\n%%EOF\n", objects.len() + 1)
+            .as_bytes(),
+    );
+    out
+}
+
+/// Anchor `text_extractor`, trap "Encrypted means the trailer names
+/// /Encrypt": a security-handler dictionary that nothing references —
+/// what a password change can leave behind, kept when the document is
+/// decrypted — does not make a plain document encrypted. The same
+/// dictionary named by the trailer does.
+#[test]
+fn only_the_trailer_makes_a_document_encrypted() {
+    let handler = "<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O <00> /U <00> >>";
+    let stray = hello_pdf_with(handler, "");
+    let pages = text_extractor::parse(&stray).expect("a stray handler leaves the document plain");
+    assert!(pages[0].contains("Hello"), "got: {:?}", pages[0]);
+
+    let named = hello_pdf_with(handler, " /Encrypt 6 0 R");
+    assert!(text_extractor::parse(&named).is_err(), "the trailer's handler makes it encrypted");
 }

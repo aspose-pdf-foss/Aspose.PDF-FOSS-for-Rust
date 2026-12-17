@@ -299,12 +299,10 @@ fn the_bookmark_editor_reads_the_documents_outline() {
         doc.save_to(&path).unwrap();
     }
 
-    let mut editor = PdfBookmarkEditor::with_document(Document::open(&path).unwrap());
-    assert_eq!(editor.extract_bookmarks().count(), 0, "the list starts empty");
-    editor.create_bookmarks();
-
+    // No create call first: extracting reads the document's outline.
+    let editor = PdfBookmarkEditor::with_document(Document::open(&path).unwrap());
     let bookmarks = editor.extract_bookmarks();
-    assert_eq!(bookmarks.count(), 1, "one top-level bookmark");
+    assert_eq!(bookmarks.count(), 2, "every item, depth first");
     let chapter = bookmarks.get(0).expect("the chapter");
     assert_eq!(chapter.title(), "Chapter");
     assert!(chapter.bold_flag(), "the style came across");
@@ -312,6 +310,8 @@ fn the_bookmark_editor_reads_the_documents_outline() {
     assert_eq!(chapter.page_number(), 2, "the page its destination names");
     assert_eq!(chapter.child_items().count(), 1, "and its child");
     assert_eq!(chapter.child_items().get(0).expect("the section").level(), 2);
+
+    assert_eq!(bookmarks.get(1).expect("the section").title(), "Section");
 
     // An unbound editor reads nothing rather than failing.
     let mut bare = PdfBookmarkEditor::new();

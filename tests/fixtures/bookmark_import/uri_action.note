@@ -1,0 +1,8 @@
+DIVERGENCE (trap 5). The canonical raises NotImplementedException; its
+own writer emits this. This track reads the URI into `Node.uri`, and the facade
+turns it into a GoToURIAction, so it reaches the saved file and re-exports —
+the round trip closes on an input the canonical refuses outright.
+
+The first draft of this note said the facade could not surface it. That was
+wrong and is kept here as a warning: `GoToURIAction` existed the whole time.
+The facade gate asserts on the SAVED BYTES for exactly this reason.

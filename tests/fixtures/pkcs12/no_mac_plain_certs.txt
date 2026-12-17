@@ -1,0 +1,5 @@
+# canonical: refuses — CryptographicException: The certificate data cannot be read with the provided password, the password may be incorrect.
+# T3: no MAC; this WRONG password decrypts the key to valid PKCS#7 padding
+# found by search — padding alone would accept it
+password|wrong270
+expect|refused|wrong_password

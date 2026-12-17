@@ -1,0 +1,19 @@
+# Expected records for the xfdf_import freeze gate.
+#
+# One record per line, fields separated by a TAB:
+#   <element>  <page_index>  a:<name>=<value> ...  c:<child>=<text> ...
+#
+# Attributes are sorted by name and their values are DECODED — the entity
+# and character-reference handling is pinned here rather than implied.
+# Inside a value, a tab is written \t, a newline \n and a backslash \\,
+# so a literal tab in an attribute survives this format.
+#
+# A sole line "!refused" means the reader must REFUSE the document. An
+# empty file (no data lines at all) means it must read it and produce no
+# records — a distinction zero lines alone cannot carry, which is what
+# writing the gate driver against this format exposed.
+square	0	a:color=#010203	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a1	a:page=0	a:rect=10,700,60,740	c:contents=rgb
+square	0	a:color=#80	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a2	a:page=0	a:rect=70,700,120,740	c:contents=gray
+square	0	a:color=#1A334D66	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a3	a:page=0	a:rect=130,700,180,740	c:contents=cmyk
+square	0	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=a4	a:page=0	a:rect=190,700,240,740	c:contents=no colour
+square	0	a:color=#000000	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:interior-color=#1A334D66	a:name=a5	a:page=0	a:rect=250,700,300,740	c:contents=interior cmyk

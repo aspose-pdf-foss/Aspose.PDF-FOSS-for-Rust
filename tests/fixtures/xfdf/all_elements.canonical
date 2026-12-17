@@ -1,0 +1,63 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="all_elements.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <text page="0" color="#FFFF00" date="D:20261116103000+01'00'" flags="print" name="a1" rect="50,700,75,725" title="Alice" creationdate="D:20261116100000+01'00'" subject="Note subject" icon="Comment">
+      <contents>A sticky note body</contents>
+    </text>
+    <square page="0" color="#FF0000" date="D:20261116103000+01'00'" flags="print" name="a2" rect="100,600,250,680" title="Bob" creationdate="D:20261116100000+01'00'" opacity="0.75" width="3" interior-color="#ADD8E6">
+      <contents>A square</contents>
+    </square>
+    <circle page="0" color="#008000" date="D:20261116103000+01'00'" flags="print" name="a3" rect="300,600,420,680" title="Bob" creationdate="D:20261116100000+01'00'" interior-color="#FFC0CB">
+      <contents>A circle</contents>
+    </circle>
+    <line page="0" color="#0000FF" date="D:20261116103000+01'00'" flags="print" name="a4" rect="50,500,300,560" title="Carol" creationdate="D:20261116100000+01'00'" start="60,510" end="290,550" head="OpenArrow" tail="ClosedArrow">
+      <contents>A line</contents>
+    </line>
+    <highlight page="0" color="#FFA500" date="D:20261116103000+01'00'" flags="print" name="a5" rect="50,450,200,470" title="Dave" creationdate="D:20261116100000+01'00'" coords="50,470,200,470,50,450,200,450">
+      <contents>Highlighted</contents>
+    </highlight>
+    <underline page="0" color="#00FFFF" date="D:20261116103000+01'00'" flags="print" name="a6" rect="50,420,200,440" title="Ivan" creationdate="D:20261116100000+01'00'" coords="50,440,200,440,50,420,200,420">
+      <contents>Underlined</contents>
+    </underline>
+    <strikeout page="0" color="#FF00FF" date="D:20261116103000+01'00'" flags="print" name="a7" rect="50,390,200,410" title="Judy" creationdate="D:20261116100000+01'00'" coords="50,410,200,410,50,390,200,390">
+      <contents>Struck out</contents>
+    </strikeout>
+    <squiggly page="0" color="#808080" date="D:20261116103000+01'00'" flags="print" name="a8" rect="50,360,200,380" title="Ken" creationdate="D:20261116100000+01'00'" coords="50,380,200,380,50,360,200,360">
+      <contents>Squiggly</contents>
+    </squiggly>
+    <freetext page="0" date="D:20261116103000+01'00'" flags="print" name="a9" rect="50,280,300,340" title="Erin" creationdate="D:20261116100000+01'00'">
+      <defaultstyle>font: Helv 12pt;color: #000000</defaultstyle>
+      <contents>Free text body</contents>
+      <defaultappearance> 0 0 0 rg /Helv 12.000 Tf</defaultappearance>
+    </freetext>
+    <ink page="0" color="#800080" date="D:20261116103000+01'00'" flags="print" name="a10" rect="50,230,150,270" title="Frank" creationdate="D:20261116100000+01'00'">
+      <inklist>
+        <gesture>60,240;90,260;120,240</gesture>
+        <gesture>130,240;145,255</gesture>
+      </inklist>
+      <contents>Ink scribble</contents>
+    </ink>
+    <polygon page="0" color="#A52A2A" date="D:20261116103000+01'00'" flags="print" name="a11" rect="210,160,320,230" title="Grace" creationdate="D:20261116100000+01'00'">
+      <vertices>210,160;320,160;265,230</vertices>
+      <contents>A polygon</contents>
+    </polygon>
+    <polyline page="0" color="#000080" date="D:20261116103000+01'00'" flags="print" name="a12" rect="340,160,520,230" title="Leo" creationdate="D:20261116100000+01'00'">
+      <vertices>340,160;430,230;520,160</vertices>
+      <contents>A polyline</contents>
+    </polyline>
+    <stamp page="0" date="D:20261116103000+01'00'" flags="print" name="a13" rect="50,90,190,140" title="Heidi" creationdate="D:20261116100000+01'00'">
+      <contents>A stamp</contents>
+    </stamp>
+    <caret page="0" date="D:20261116103000+01'00'" flags="print" name="a14" rect="210,90,240,120" title="Mallory" creationdate="D:20261116100000+01'00'">
+      <contents>A caret</contents>
+    </caret>
+    <fileattachment page="0" date="D:20261116103000+01'00'" flags="print" name="a15" rect="300,90,320,110" title="Rupert" creationdate="D:20261116100000+01'00'" size="16" modification="D:20261116103000+01'00'" creation="D:20261116100000+01'00'" file="payload.txt">
+      <contents>see attachment</contents>
+    </fileattachment>
+    <redact page="0" date="D:20261116103000+01'00'" flags="print" name="a16" rect="400,90,500,120" title="Nadia" creationdate="D:20261116100000+01'00'" overlay-text="">
+      <contents>A redaction</contents>
+    </redact>
+  </annots>
+</xfdf>

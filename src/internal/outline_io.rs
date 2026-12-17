@@ -42,6 +42,12 @@ pub(crate) struct OutlineData {
     /// anything. Indirect references inside it stay valid, since the
     /// objects they name are not rewritten.
     pub carried_action: Option<Value>,
+    /// The item's `/C` colour (§12.3.3 Table 151), three components in
+    /// 0..1, as read off a loaded item. Carried so the rewrite every
+    /// bookmark change triggers does not turn a coloured title black,
+    /// and so an export can say whether the item HAS a colour; `None`
+    /// for an item without `/C`, which the writer then leaves without.
+    pub colour: Option<[f64; 3]>,
     pub children: Vec<OutlineData>,
 }
 
@@ -108,6 +114,20 @@ fn collect_chain(
             }
             _ => None,
         };
+        let colour = match dict_get(dict, b"C").and_then(|v| resolve(objs, &v)) {
+            Some(Value::Array(c)) if c.len() == 3 => {
+                let n = |v: &Value| match v {
+                    Value::Integer(i) => Some(*i as f64),
+                    Value::Real(r) => Some(*r),
+                    _ => None,
+                };
+                match (n(&c[0]), n(&c[1]), n(&c[2])) {
+                    (Some(r), Some(g), Some(b)) => Some([r, g, b]),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         out.push(OutlineData {
             title,
             bold,
@@ -116,6 +136,7 @@ fn collect_chain(
             dest,
             action: None,
             carried_action,
+            colour,
             children,
         });
         cur = match dict_get(dict, b"Next") {
@@ -192,21 +213,9 @@ fn number_token(v: &Value) -> String {
     }
 }
 
-/// Decode a PDF text string (§7.9.2.2): UTF-16BE when prefixed by the
-/// `FE FF` byte-order mark, otherwise the bytes verbatim (PDFDocEncoding
-/// is ASCII-compatible for the characters this lib writes).
+/// A title, as the text string it is (§7.9.2.2).
 fn decode_text_string(b: &[u8]) -> String {
-    if b.len() >= 2 && b[0] == 0xFE && b[1] == 0xFF {
-        let mut units = Vec::with_capacity((b.len() - 2) / 2);
-        let mut i = 2;
-        while i + 1 < b.len() {
-            units.push(u16::from_be_bytes([b[i], b[i + 1]]));
-            i += 2;
-        }
-        String::from_utf16_lossy(&units)
-    } else {
-        String::from_utf8_lossy(b).into_owned()
-    }
+    super::text_string::decode(b)
 }
 
 // ---- Write -----------------------------------------------------------
@@ -271,6 +280,9 @@ pub(crate) fn append(bytes: &[u8], items: &[OutlineData]) -> Option<Vec<u8>> {
         if flags != 0 {
             dict.push((b"F".to_vec(), Value::Integer(flags)));
         }
+        if let Some(c) = e.data.colour {
+            dict.push((b"C".to_vec(), Value::Array(c.iter().map(|v| Value::Real(*v)).collect())));
+        }
         // §12.3.3: an item may carry /Dest or /A, and /A wins when both
         // are present — so an item that was given an action writes the
         // action and leaves /Dest off.
@@ -303,6 +315,7 @@ pub(crate) fn append(bytes: &[u8], items: &[OutlineData]) -> Option<Vec<u8>> {
     set_entry(&mut catalog, b"Outlines", Value::Ref { id: outlines_id, gen: 0 });
     dirty.push(DirtyObject { id: tr.root_id, generation: 0, value: Value::Dict(catalog) });
 
+    super::action_destination::resolve_all(bytes, &mut dirty);
     pdf_writer_incremental::append_incremental(bytes, &dirty).ok()
 }
 

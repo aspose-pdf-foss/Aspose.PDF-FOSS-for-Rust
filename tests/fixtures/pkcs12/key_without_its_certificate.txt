@@ -1,0 +1,4 @@
+# canonical: refuses — ArgumentException: Private key is not available.
+# the RSA-2048 key with the RSA-4096 key's certificate
+password|pass123
+expect|refused|no_matching_certificate

@@ -176,12 +176,15 @@ impl HasBase for RedactionAnnotation {
             out.push(("QuadPoints", Entry::Reals(flat)));
         }
         if !self.overlay_text.is_empty() {
-            out.push(("OverlayText", Entry::Text(self.overlay_text.clone())));
+            out.push(("OverlayText", Entry::TextString(self.overlay_text.clone())));
         }
         out
     }
     fn markup_base(&self) -> Option<&crate::public::markup_annotation::MarkupBase> {
         Some(&self.markup)
+    }
+    fn markup_base_mut(&mut self) -> Option<&mut crate::public::markup_annotation::MarkupBase> {
+        Some(&mut self.markup)
     }
 }
 impl HasMarkupBase for RedactionAnnotation {

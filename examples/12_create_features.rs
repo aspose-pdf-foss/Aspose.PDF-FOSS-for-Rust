@@ -1,22 +1,29 @@
 // Build a ten-page "feature showcase" PDF *from scratch* through the
 // creation surface — the mirror image of the other examples here, which
-// all open an existing file. One program that exercises every creation
-// capability the crate ships.
+// all open an existing file. It covers the creation side of the crate:
+// what a document can be given before it is first saved. The facades
+// that edit an existing file (signing, form filling, stamps, bookmark and
+// annotation exchange) each have an example of their own.
 //
 //   usage: 12_create_features <output.pdf>
 //
 // Pages produced (one capability family each):
-//   1  Cover — document metadata + a bookmark outline over the whole file
+//   1  Cover — document metadata, a bookmark outline over the whole file,
+//      and a link to a named destination
 //   2  Contents — a table of contents with dot leaders and page numbers
-//   3  Text — Standard-14 font grid, a word-wrapped paragraph, a watermark
+//   3  Text — Standard-14 font grid, a word-wrapped paragraph, the text
+//      state (underline, strike-out, superscript, subscript, character
+//      spacing, horizontal scaling, outline, invisible text), a watermark
 //   4  Image — a page this program rendered to PNG, embedded back as an
-//      image XObject
-//   5  AcroForm — text / checkbox / radio / combo / list / button fields
+//      image XObject at its own aspect ratio
+//   5  AcroForm — text / checkbox / radio / combo / list / button and
+//      signature fields
 //   6  Annotations — text, square, circle, line, ink, polygon, stamp,
-//      link and file-attachment
+//      link, file-attachment, free text, highlight, polyline and caret
 //   7  Table — an itemised bill with a column-spanned total row
-//   8  Vector graphics — line, rectangle, circle, ellipse
-//   9  Bar chart drawn from rectangles (landscape page)
+//   8  Vector graphics — line, rectangle, circle, ellipse, a dashed rule
+//   9  Bar chart drawn from rectangles (landscape page): the width of one
+//      sentence in each font of page 3, measured by TextState
 //  10  Attachment — the document-level embedded file, and a closing note
 //
 // The program runs in two phases: it builds and saves the ten pages,
@@ -26,33 +33,53 @@
 //
 // Text, tables and vector graphics paint into the page content stream and
 // show up in our own rasteriser (render any page with 07_render_png).
-// Two things on these pages are structure rather than paint. A
+// Three text-state properties on page 3 are written for a viewer and not
+// drawn by that rasteriser: the rise of a superscript or subscript (Ts),
+// the horizontal scaling (Tz), and the outline (2 Tr, painted here as a
+// plain fill). Two things on these pages are structure rather than paint. A
 // watermark's opacity is carried as a property but not applied: it needs
 // an /ExtGState resource the content flush does not write, even though
 // the renderer honours one. And form fields and annotations are written
 // as interactive objects — page /Annots and the document /AcroForm —
 // carrying the entries their own §12.5.6 / §12.7 tables define: a
 // widget's /FT, /Ff, /H, /MK and /Opt, an ink annotation's /InkList, a
-// file attachment's /FS. What they do not carry is an appearance stream,
-// which is the one thing a viewer may draw from rather than from its own
-// defaults — and it is the only thing our rasteriser draws an annotation
-// from, so pages 5 and 6 render here as their heading and labels alone
-// while a viewer shows the fields and annotations themselves.
+// highlight's /QuadPoints, a file attachment's /FS. A text field with a
+// value gets an appearance stream, and so does each button of the radio
+// group — one widget per option, each with an /Off state and its own — so
+// those paint here; the other fields and the annotations have none, and
+// an appearance stream is the only thing our rasteriser draws them from.
+// So on pages 5 and 6 it paints the headings, the labels, that value and
+// the radio buttons, while a viewer draws the rest from its own defaults.
 use std::process::ExitCode;
 
 use aspose_pdf_foss::{
-    Annotation, BorderInfo, BorderSide, ButtonField, CheckboxField, ChoiceField, Circle,
-    CircleAnnotation, Color, ComboBoxField, Document, DrawingRectangle, Ellipse, Error, Field,
-    FileAttachmentAnnotation, FileSpecification, FontRepository, Graph, GraphInfo,
+    Annotation, BorderInfo, BorderSide, ButtonField, CaretAnnotation, CheckboxField, ChoiceField,
+    Circle, CircleAnnotation, Color, ComboBoxField, DefaultAppearance,
+    Document, DrawingRectangle, Ellipse, Error, Field, FileAttachmentAnnotation, FileSpecification,
+    FontRepository, FreeTextAnnotation, GoToAction, Graph, GraphInfo, HighlightAnnotation,
     HorizontalAlignment, InkAnnotation, Line, LineAnnotation, LinkAnnotation, ListBoxField,
     MarkupAnnotation, OutlineItemCollection, Page, PageDevice, PngDevice, Point, PolygonAnnotation,
-    Position, RadioButtonField, Rectangle, Resolution, Shape, SquareAnnotation, StampAnnotation,
-    Table, TextAnnotation, TextBoxField, TextBuilder, TextFragment, TextParagraph, TextState,
-    WatermarkArtifact, XYZExplicitDestination,
+    PolylineAnnotation, Position, RadioButtonField, Rectangle, Resolution, Shape, SignatureField,
+    SquareAnnotation, StampAnnotation, Table, TextAnnotation, TextBoxField, TextBuilder,
+    TextFragment, TextFragmentState, TextMarkupAnnotation, TextParagraph, TextState, WatermarkArtifact,
+    XYZExplicitDestination,
 };
 
 const MARGIN: f64 = 64.0;
 const TOP: f64 = 720.0;
+
+/// The eight Standard-14 faces page 3 shows and page 9 measures.
+const FONTS: [&str; 8] = [
+    "Helvetica",
+    "Helvetica-Bold",
+    "Helvetica-Oblique",
+    "Times-Roman",
+    "Times-Bold",
+    "Times-Italic",
+    "Courier",
+    "Courier-Bold",
+];
+const PANGRAM: &str = "The quick brown fox jumps over the lazy dog";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -100,6 +127,7 @@ fn build(output: &str) -> Result<(), Error> {
     form_fields(&mut doc, &pages[4]);
     attachment(&mut doc, &pages[9]);
     bookmarks(&doc);
+    named_destination(&mut doc, &pages[0]);
 
     // Phase two: rasterise the vector page and embed that PNG on page 4,
     // so the image is the library's own rendering of its own output.
@@ -110,9 +138,14 @@ fn build(output: &str) -> Result<(), Error> {
     let mut png = Vec::new();
     let device = PngDevice::with_resolution(Resolution::new(72)?);
     device.process(&reopened.pages().get(8)?, &mut png)?;
+    // The image rectangle keeps the page's own proportions — a Letter
+    // page squeezed into a landscape box would turn page 8's circle
+    // into an ellipse. 300 pt tall, centred across the page.
+    let (height, width) = (300.0, 300.0 * 612.0 / 792.0);
+    let left = (612.0 - width) / 2.0;
     reopened.pages().get(4)?.add_image(
         &png,
-        Rectangle::new(MARGIN, 360.0, 548.0, 660.0, false),
+        Rectangle::new(left, 360.0, left + width, 360.0 + height, false),
         None,
         false,
     )?;
@@ -182,20 +215,10 @@ fn contents(page: &Page) {
 fn text_page(page: &Page) {
     heading(page, "Text, fonts and watermarks");
 
-    let fonts = [
-        "Helvetica",
-        "Helvetica-Bold",
-        "Helvetica-Oblique",
-        "Times-Roman",
-        "Times-Bold",
-        "Times-Italic",
-        "Courier",
-        "Courier-Bold",
-    ];
-    let mut y = 670.0;
-    for name in fonts {
-        put_font(page, &format!("{name} - The quick brown fox jumps over the lazy dog"), MARGIN, y, 12.0, name);
-        y -= 24.0;
+    let mut y = 676.0;
+    for name in FONTS {
+        put_font(page, &format!("{name} - {PANGRAM}"), MARGIN, y, 12.0, name);
+        y -= 20.0;
     }
 
     // A TextParagraph is laid into the page by a TextBuilder bound to
@@ -203,7 +226,7 @@ fn text_page(page: &Page) {
     // breaks itself across as many lines as the width needs. Single
     // positioned runs go through Page.paragraphs() instead.
     let mut para = TextParagraph::new();
-    para.set_rectangle(Rectangle::new(MARGIN, 300.0, 480.0, 450.0, true));
+    para.set_rectangle(Rectangle::new(MARGIN, 410.0, 480.0, 510.0, true));
     para.set_horizontal_alignment(HorizontalAlignment::Left);
     para.set_subsequent_lines_indent(14.0);
     para.append_line(
@@ -215,16 +238,64 @@ fn text_page(page: &Page) {
     let builder = TextBuilder::new(page);
     builder.append_paragraph(&para);
 
+    text_state_lines(page);
+
     let mut watermark = WatermarkArtifact::new();
     let mut state = TextState::default();
     state.set_font_size(48.0);
     state.set_foreground_color(Color::from_argb_rgb(200, 200, 200));
     watermark.set_text_and_state("DRAFT", state);
-    watermark.set_position(Point::new(150.0, 250.0));
+    watermark.set_position(Point::new(380.0, 60.0));
     watermark.set_rotation(45.0);
     watermark.set_opacity(0.35);
     watermark.set_is_background(true);
     page.artifacts().add(watermark);
+}
+
+/// One line per text-state property, each run carrying it on its own
+/// fragment. Runs that share a line are placed one after another by
+/// `TextFragmentState::measure_string`, which measures against the same
+/// Standard-14 metrics the page is laid out with.
+fn text_state_lines(page: &Page) {
+    put_font(page, "The text state", MARGIN, 380.0, 12.0, "Helvetica-Bold");
+
+    let mut y = 356.0;
+    let x = run(page, "Underlined", MARGIN, y, |s| s.set_underline(true));
+    let x = run(page, ", ", x, y, |_| {});
+    run(page, "struck out", x, y, |s| s.set_strike_out(true));
+
+    y -= 24.0;
+    // A text rise (Ts): a viewer raises and lowers these runs, while this
+    // crate's own rasteriser draws them on the baseline.
+    let x = run(page, "E = mc", MARGIN, y, |_| {});
+    let x = run(page, "2", x, y, |s| s.set_superscript(true));
+    let x = run(page, "  and  H", x, y, |_| {});
+    let x = run(page, "2", x, y, |s| s.set_subscript(true));
+    run(page, "O  (superscript and subscript as a text rise)", x, y, |_| {});
+
+    y -= 24.0;
+    run(page, "Character spacing of 3 pt", MARGIN, y, |s| s.set_character_spacing(3.0));
+
+    y -= 24.0;
+    // Written as Tz, which a viewer honours; this crate's own
+    // rasteriser draws the run unscaled.
+    run(page, "Horizontal scaling of 150 %", MARGIN, y, |s| s.set_horizontal_scaling(150.0));
+
+    y -= 30.0;
+    // A stroking colour selects fill-and-stroke (2 Tr). This crate's own
+    // rasteriser paints that mode as a plain fill, so the fill colour is
+    // one that reads on its own.
+    run(page, "Outlined", MARGIN, y, |s| {
+        s.set_font_size(22.0);
+        s.set_font(FontRepository::find_font("Helvetica-Bold"));
+        s.set_foreground_color(Color::from_argb_rgb(170, 205, 235));
+        s.set_stroking_color(Color::from_argb_rgb(0, 60, 120));
+    });
+
+    y -= 26.0;
+    let x = run(page, "Invisible text follows [", MARGIN, y, |_| {});
+    let x = run(page, "found by a text search, never painted", x, y, |s| s.set_invisible(true));
+    run(page, "]", x, y, |_| {});
 }
 
 // ---- page 4 — image ------------------------------------------------
@@ -268,6 +339,7 @@ fn form_fields(doc: &mut Document, page: &Page) {
         ("Plan", 560.0),
         ("Country", 500.0),
         ("Languages", 440.0),
+        ("Signature", 330.0),
     ];
     for (label, y) in labels {
         put(page, label, MARGIN, y, 11.0);
@@ -306,12 +378,18 @@ fn form_fields(doc: &mut Document, page: &Page) {
     submit.set_partial_name("submit".into());
     submit.set_normal_caption("Submit".into());
 
+    // An empty signature field: the place a signer later fills — see the
+    // signing example, which signs a field like this one by its name.
+    let mut signature = SignatureField::on_page(page, Rectangle::new(190.0, 300.0, 400.0, 350.0, false));
+    signature.set_partial_name("approval".into());
+
     doc.form_mut().add(Box::new(name));
     doc.form_mut().add(Box::new(subscribe));
     doc.form_mut().add(Box::new(plan));
     doc.form_mut().add(Box::new(country));
     doc.form_mut().add(Box::new(languages));
     doc.form_mut().add(Box::new(submit));
+    doc.form_mut().add(Box::new(signature));
 }
 
 // ---- page 6 — annotations ------------------------------------------
@@ -380,6 +458,42 @@ fn annotations(page: &Page) {
     );
     put(page, "A file attachment annotation", 296.0, 434.0, 11.0);
 
+    let mut appearance = DefaultAppearance::new();
+    appearance.set_font_name("Helvetica".into());
+    appearance.set_font_size(11.0);
+    let mut free_text = FreeTextAnnotation::on_page(
+        page,
+        Rectangle::new(MARGIN, 330.0, 260.0, 380.0, false),
+        appearance,
+    );
+    free_text.set_contents("Free text: the annotation is the text.".into());
+
+    // A highlight marks a run of page text by its quadrilateral: upper
+    // left, upper right, lower left, lower right.
+    put(page, "This line is marked by a highlight annotation.", 290.0, 356.0, 11.0);
+    let mut highlight = HighlightAnnotation::on_page(page, Rectangle::new(288.0, 352.0, 540.0, 370.0, false));
+    highlight.set_color(Color::from_argb_rgb(255, 230, 0));
+    highlight.set_quad_points(vec![
+        Point::new(288.0, 370.0),
+        Point::new(540.0, 370.0),
+        Point::new(288.0, 352.0),
+        Point::new(540.0, 352.0),
+    ]);
+
+    let polyline = PolylineAnnotation::on_page(
+        page,
+        Rectangle::new(MARGIN, 220.0, 260.0, 300.0, false),
+        vec![
+            Point::new(70.0, 230.0),
+            Point::new(120.0, 290.0),
+            Point::new(180.0, 240.0),
+            Point::new(250.0, 295.0),
+        ],
+    );
+
+    let caret = CaretAnnotation::on_page(page, Rectangle::new(290.0, 250.0, 306.0, 266.0, false));
+    put(page, "A caret marks an insertion point", 312.0, 254.0, 11.0);
+
     let annots = page.annotations();
     annots.add(Box::new(note));
     annots.add(Box::new(square));
@@ -390,6 +504,10 @@ fn annotations(page: &Page) {
     annots.add(Box::new(stamp));
     annots.add(Box::new(link));
     annots.add(Box::new(attachment));
+    annots.add(Box::new(free_text));
+    annots.add(Box::new(highlight));
+    annots.add(Box::new(polyline));
+    annots.add(Box::new(caret));
 }
 
 // ---- page 7 — table ------------------------------------------------
@@ -484,19 +602,22 @@ fn bar_chart(page: &Page) {
     page.set_page_size(792.0, 612.0);
     put_font(page, "Bar chart", MARGIN, 540.0, 18.0, "Helvetica-Bold");
 
-    let data = [
-        ("C#", 28.0),
-        ("C++", 143.0),
-        ("Go", 255.0),
-        ("Java", 29.0),
-        ("Python", 29.0),
-        ("Rust", 97.0),
-        ("TypeScript", 29.0),
-    ];
+    // The data is measured here, not typed in: the width of page 3's
+    // sentence in each of its eight faces at 12 pt, from the same
+    // Standard-14 metrics the text on page 3 was laid out with.
+    let data: Vec<(&str, f64)> = FONTS
+        .iter()
+        .map(|name| {
+            let mut state = TextState::default();
+            state.set_font(FontRepository::find_font(name));
+            state.set_font_size(12.0);
+            (*name, state.measure_string(PANGRAM))
+        })
+        .collect();
     let max = data.iter().map(|(_, v)| *v).fold(0.0f64, f64::max);
 
     let chart_w = 640.0;
-    let chart_h = 340.0;
+    let chart_h = 320.0;
     let mut chart = Graph::new(chart_w, chart_h);
     chart.set_left(MARGIN);
     chart.set_top(120.0);
@@ -508,8 +629,8 @@ fn bar_chart(page: &Page) {
     let slot = chart_w / data.len() as f64;
     for (i, (_, value)) in data.iter().enumerate() {
         let height = (value / max * (chart_h - 40.0)) as f32;
-        let left = (i as f64 * slot) as f32 + 14.0;
-        let mut bar = DrawingRectangle::new(left, 0.0, slot as f32 - 28.0, height);
+        let left = (i as f64 * slot) as f32 + 12.0;
+        let mut bar = DrawingRectangle::new(left, 0.0, slot as f32 - 24.0, height);
         let mut fill = GraphInfo::new();
         fill.set_fill_color(Color::from_argb_rgb(0, 90, 160));
         bar.set_graph_info(fill);
@@ -518,14 +639,23 @@ fn bar_chart(page: &Page) {
     page.paragraphs().add(Box::new(chart));
 
     // The graph's own origin is its bottom-left corner, which sits at
-    // page height - top - height; the labels are placed just below it.
+    // page height - top - height; the labels are placed just below it,
+    // the family on one line and the style on the next.
     let axis_y = 612.0 - 120.0 - chart_h;
-    for (i, (label, value)) in data.iter().enumerate() {
-        let x = MARGIN + i as f64 * slot + 16.0;
-        put_font(page, label, x, axis_y - 16.0, 9.0, "Helvetica-Bold");
-        put(page, &format!("{value:.0}"), x, axis_y - 30.0, 9.0);
+    for (i, (name, value)) in data.iter().enumerate() {
+        let x = MARGIN + i as f64 * slot + 12.0;
+        let (family, style) = name.split_once('-').unwrap_or((name, "Regular"));
+        put_font(page, family, x, axis_y - 16.0, 9.0, "Helvetica-Bold");
+        put(page, style, x, axis_y - 28.0, 9.0);
+        put(page, &format!("{value:.1} pt"), x, axis_y - 42.0, 9.0);
     }
-    put(page, "Public-API source files per FOSS track", MARGIN, axis_y - 56.0, 10.0);
+    put(
+        page,
+        "Width of \"The quick brown fox jumps over the lazy dog\" at 12 pt, by TextState::measure_string",
+        MARGIN,
+        axis_y - 68.0,
+        10.0,
+    );
 }
 
 // ---- page 10 — attachment + closing --------------------------------
@@ -578,6 +708,21 @@ fn bookmarks(doc: &Document) {
     }
 }
 
+// ---- named destination --------------------------------------------
+
+/// A named destination is a destination stored once under a name in the
+/// catalog's /Names tree; anything can then refer to it by that name. The
+/// cover's link goes to the contents page through one.
+fn named_destination(doc: &mut Document, cover: &Page) {
+    doc.named_destinations_mut()
+        .add("contents".into(), Box::new(XYZExplicitDestination::new(2, 0.0, 792.0, 0.0)));
+
+    put(cover, "Contents (a link to the named destination \"contents\")", MARGIN, 420.0, 11.0);
+    let mut link = LinkAnnotation::on_page(cover, Rectangle::new(MARGIN, 416.0, 340.0, 432.0, false));
+    link.set_action(Box::new(GoToAction::for_named_destination(doc, "contents".into())));
+    cover.annotations().add(Box::new(link));
+}
+
 // ---- helpers -------------------------------------------------------
 
 fn heading(page: &Page, title: &str) {
@@ -597,6 +742,20 @@ fn put_font(page: &Page, text: &str, x: f64, y: f64, size: f32, font: &str) {
     fragment.text_state_mut().set_font(FontRepository::find_font(font));
     fragment.set_position(Position::new(x, y));
     page.paragraphs().add(Box::new(fragment));
+}
+
+/// Place one run in 11 pt Helvetica after `style` has adjusted its state,
+/// and answer where the next run on the same line starts.
+fn run(page: &Page, text: &str, x: f64, y: f64, style: impl FnOnce(&mut TextFragmentState)) -> f64 {
+    let mut fragment = TextFragment::with_text(text);
+    let state = fragment.text_state_mut();
+    state.set_font_size(11.0);
+    state.set_font(FontRepository::find_font("Helvetica"));
+    style(state);
+    let width = state.measure_string(text);
+    fragment.set_position(Position::new(x, y));
+    page.paragraphs().add(Box::new(fragment));
+    x + width
 }
 
 fn stroked(color: Color, width: f32) -> GraphInfo {

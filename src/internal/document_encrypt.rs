@@ -14,9 +14,11 @@
 //! Recorded in the overlay: the salt / IV / R>=5 file-key inputs that
 //! `encrypt_writer` expects from a CSPRNG come from a deterministic
 //! SHA-256 counter generator seeded from the document bytes and
-//! passwords, and `authenticate` / `permissions` / `is_encrypted` /
-//! `recover_key` are target-side additions serving the public
-//! `Document` and `PdfFileSecurity` surfaces.
+//! passwords, and `permissions` / `is_encrypted` /
+//! `needs_open_password` are target-side additions serving the public `Document` and
+//! `PdfFileSecurity` surfaces. `unlock` / `reencrypt` and the `Handler`
+//! between them are the anchor's DecryptDocument-with-handler and
+//! ReEncryptDocument.
 
 use super::digest::sha256;
 use super::encrypt_parser::{self, EncryptDict};
@@ -40,21 +42,7 @@ pub(crate) fn is_encrypted(bytes: &[u8]) -> bool {
 /// Extract the `/Encrypt` parameters from `bytes`, or `None` when the
 /// document is not encrypted / the dict is unreadable.
 pub(crate) fn extract(bytes: &[u8]) -> Option<EncryptInfo> {
-    let tr = trailer::parse(bytes).ok()?;
-    if tr.encrypt_id == 0 {
-        return None;
-    }
-    let table = xref::parse(bytes).ok()?;
-    let offset = table.entries.iter().find_map(|e| match e {
-        xref::Entry::InUse { id, offset, .. } if *id == tr.encrypt_id => Some(*offset),
-        _ => None,
-    })?;
-    let obj = objects::parse_object(bytes, offset as usize).ok()?;
-    let dict = match obj.value {
-        Value::Dict(d) => d,
-        Value::Stream { dict, .. } => dict,
-        _ => return None,
-    };
+    let dict = read_encrypt_dict(bytes)?;
 
     let v = dict_int(&dict, b"V").unwrap_or(0) as u32;
     let r = dict_int(&dict, b"R").unwrap_or(0) as u32;
@@ -72,48 +60,149 @@ pub(crate) fn extract(bytes: &[u8]) -> Option<EncryptInfo> {
     Some(EncryptInfo { enc, file_id, p })
 }
 
-/// Authenticate `password` against the document's encryption.
-///
-/// * `Ok(false)` — the document is not encrypted (password ignored).
-/// * `Ok(true)` — encrypted and the password is correct.
-/// * `Err(())` — encrypted but the password is wrong / the dict is
-///   unusable.
-pub(crate) fn authenticate(bytes: &[u8], password: &[u8]) -> Result<bool, ()> {
-    let Some(info) = extract(bytes) else {
-        return Ok(false);
-    };
-    match encrypt_parser::authenticate(&info.enc, password, &info.file_id) {
-        Ok(res) if res.authenticated => Ok(true),
-        _ => Err(()),
+/// The trailer's `/Encrypt` dictionary exactly as stored, or `None`
+/// when the document is not encrypted.
+fn read_encrypt_dict(bytes: &[u8]) -> Option<Vec<(Vec<u8>, Value)>> {
+    let tr = trailer::parse(bytes).ok()?;
+    if tr.encrypt_id == 0 {
+        return None;
     }
+    let table = xref::parse(bytes).ok()?;
+    let offset = table.entries.iter().find_map(|e| match e {
+        xref::Entry::InUse { id, offset, .. } if *id == tr.encrypt_id => Some(*offset),
+        _ => None,
+    })?;
+    match objects::parse_object(bytes, offset as usize).ok()?.value {
+        Value::Dict(d) => Some(d),
+        Value::Stream { dict, .. } => Some(dict),
+        _ => None,
+    }
+}
+
+/// The security handler an encrypted document was opened under: what
+/// [`unlock`] hands back beside the plaintext so [`reencrypt`] can put
+/// the same protection back on save.
+#[derive(Debug, Clone)]
+pub(crate) struct Handler {
+    /// The `/Encrypt` dictionary exactly as read — written back verbatim.
+    encrypt_dict: Vec<(Vec<u8>, Value)>,
+    enc: EncryptDict,
+    file_key: Vec<u8>,
+    method: crypt_filter::Method,
+    file_id: Vec<u8>,
+}
+
+impl Handler {
+    /// The `/P` permission flags.
+    pub(crate) fn permissions(&self) -> i32 {
+        self.enc.p
+    }
+    /// `(V, R, /Length)` of the standard security handler.
+    pub(crate) fn variant(&self) -> (u32, u32, u32) {
+        (self.enc.v, self.enc.r, self.enc.length_bits)
+    }
+    /// `/EncryptMetadata` (default true).
+    pub(crate) fn encrypt_metadata(&self) -> bool {
+        self.enc.encrypt_metadata
+    }
+    /// Whether `password` is the owner password — the owner path alone,
+    /// so a password shared by both roles counts as the owner's.
+    pub(crate) fn is_owner_password(&self, password: &[u8]) -> bool {
+        encrypt_parser::authenticate_owner(&self.enc, password, &self.file_id)
+            .map(|r| r.authenticated)
+            .unwrap_or(false)
+    }
+    /// Whether opening needs a password: the empty one does not open it.
+    pub(crate) fn needs_open_password(&self) -> bool {
+        !encrypt_parser::authenticate(&self.enc, b"", &self.file_id)
+            .map(|r| r.authenticated)
+            .unwrap_or(false)
+    }
+}
+
+/// An encrypted document opened with a password.
+pub(crate) struct Unlocked {
+    /// The document with every string and stream decrypted and no
+    /// `/Encrypt` — `/ID` kept.
+    pub plain: Vec<u8>,
+    pub handler: Handler,
+    /// Whether the password authenticated on the owner path.
+    pub opened_as_owner: bool,
+}
+
+/// Open an encrypted document with `password` (the empty string when
+/// none is supplied). `Ok(None)` when it is not encrypted; `Err(())`
+/// when the password opens it neither as user nor as owner.
+pub(crate) fn unlock(bytes: &[u8], password: &[u8]) -> Result<Option<Unlocked>, ()> {
+    let Some(encrypt_dict) = read_encrypt_dict(bytes) else {
+        return Ok(None);
+    };
+    let info = extract(bytes).ok_or(())?;
+    let res = encrypt_parser::authenticate(&info.enc, password, &info.file_id).map_err(|_| ())?;
+    if !res.authenticated {
+        return Err(());
+    }
+    let method = method_for(&info.enc);
+    let plain = decrypt_with_key(bytes, &res.file_key, method, &info.file_id).ok_or(())?;
+    Ok(Some(Unlocked {
+        plain,
+        handler: Handler { encrypt_dict, enc: info.enc, file_key: res.file_key, method, file_id: info.file_id },
+        opened_as_owner: res.used_owner_path,
+    }))
+}
+
+/// Put `handler`'s protection back on the plaintext `plain`: every
+/// string and stream encrypted under its file key, its `/Encrypt`
+/// dictionary written verbatim, its `/ID[0]` kept — so the result opens
+/// with both of the source's passwords and keeps its permissions.
+pub(crate) fn reencrypt(plain: &[u8], handler: &Handler) -> Option<Vec<u8>> {
+    let table = xref::parse(plain).ok()?;
+    let tr = trailer::parse(plain).ok()?;
+    let mut objs: Vec<(u32, u16, Value)> = Vec::new();
+    let mut max_id = 0u32;
+    for entry in &table.entries {
+        if let xref::Entry::InUse { id, gen, offset } = *entry {
+            if let Ok(obj) = objects::parse_object(plain, offset as usize) {
+                max_id = max_id.max(id);
+                objs.push((id, gen, obj.value));
+            }
+        }
+    }
+    if objs.is_empty() {
+        return None;
+    }
+    let mut prng = Prng::new(plain, &handler.file_key, &handler.file_id);
+    for (id, gen, value) in &mut objs {
+        encrypt_value(value, handler.method, &handler.file_key, *id, *gen as u32, &mut prng);
+    }
+    let encrypt_obj = Value::Dict(handler.encrypt_dict.clone());
+    Some(serialize(&objs, max_id + 1, &encrypt_obj, tr.root_id, tr.info_id, &handler.file_id))
+}
+
+/// Per-object cipher: V<4 RC4, V=4 AES-128, V>=5 AES-256. (Files this
+/// lib writes always pair V with its native cipher; for arbitrary V=4
+/// RC4 files the /CF /CFM would refine this — out of v1 scope.)
+fn method_for(enc: &EncryptDict) -> crypt_filter::Method {
+    match enc.v {
+        v if v >= 5 => crypt_filter::Method::AesV3,
+        4 => crypt_filter::Method::AesV2,
+        _ => crypt_filter::Method::V2,
+    }
+}
+
+/// Whether opening `bytes` needs a password: it is encrypted and the
+/// empty password does not open it.
+pub(crate) fn needs_open_password(bytes: &[u8]) -> bool {
+    extract(bytes).is_some_and(|info| {
+        !encrypt_parser::authenticate(&info.enc, b"", &info.file_id)
+            .map(|r| r.authenticated)
+            .unwrap_or(false)
+    })
 }
 
 /// The document permission flags (`/Encrypt /P`), or `None` when plain.
 pub(crate) fn permissions(bytes: &[u8]) -> Option<i32> {
     extract(bytes).map(|i| i.p)
-}
-
-/// Recover the document encryption key + per-object cipher method by
-/// authenticating `password`. Returns `None` when the document is not
-/// encrypted or the password is wrong.
-pub(crate) fn recover_key(
-    bytes: &[u8],
-    password: &[u8],
-) -> Option<(Vec<u8>, crypt_filter::Method)> {
-    let info = extract(bytes)?;
-    let res = encrypt_parser::authenticate(&info.enc, password, &info.file_id).ok()?;
-    if !res.authenticated {
-        return None;
-    }
-    // Per-object cipher: V<4 RC4, V=4 AES-128, V≥5 AES-256. (Files this
-    // lib writes always pair V with its native cipher; for arbitrary
-    // V=4 RC4 files the /CF /CFM would refine this — out of v1 scope.)
-    let method = match info.enc.v {
-        v if v >= 5 => crypt_filter::Method::AesV3,
-        4 => crypt_filter::Method::AesV2,
-        _ => crypt_filter::Method::V2,
-    };
-    Some((res.file_key, method))
 }
 
 fn dict_get<'a>(dict: &'a [(Vec<u8>, Value)], key: &[u8]) -> Option<&'a Value> {
@@ -194,7 +283,7 @@ pub(crate) fn encrypt(bytes: &[u8], params: &Params) -> Option<Vec<u8>> {
     let out: EncryptOutput = encrypt_writer::build_encrypt_dict(
         params.user_password.as_bytes(),
         params.owner_password.as_bytes(),
-        params.permissions,
+        p_with_reserved_bits(params.permissions, r),
         v,
         r,
         length_bits,
@@ -233,6 +322,20 @@ pub(crate) fn encrypt(bytes: &[u8], params: &Params) -> Option<Vec<u8>> {
     Some(serialize(&objs, encrypt_id, &encrypt_obj, tr.root_id, tr.info_id, &file_id))
 }
 
+/// The `/P` value for permission `flags` under revision `r`: the flags
+/// Table 22 defines for that revision, and every reserved bit as the
+/// table requires — bits 1-2 clear, the rest set. A print-only R>=3
+/// file is `/P -3900`, one granting nothing `-3904`.
+pub(crate) fn p_with_reserved_bits(flags: i32, r: u32) -> i32 {
+    // R=2 defines bits 3-6 only; R>=3 adds 9-12.
+    let (reserved, defined) = if r == 2 {
+        (0xFFFF_FFC0_u32, 0x3C_u32)
+    } else {
+        (0xFFFF_F0C0_u32, 0xF3C_u32)
+    };
+    (reserved | (flags as u32 & defined)) as i32
+}
+
 fn source_file_id(bytes: &[u8]) -> Option<Vec<u8>> {
     extract(bytes).map(|i| i.file_id).filter(|f| !f.is_empty())
 }
@@ -242,7 +345,17 @@ fn source_file_id(bytes: &[u8]) -> Option<Vec<u8>> {
 /// without the `/Encrypt` object. Returns `None` when the document is
 /// not encrypted / the password is wrong.
 pub(crate) fn decrypt(bytes: &[u8], password: &[u8]) -> Option<Vec<u8>> {
-    let (file_key, method) = recover_key(bytes, password)?;
+    unlock(bytes, password).ok().flatten().map(|u| u.plain)
+}
+
+/// Decrypt every string and stream body under `file_key` and
+/// re-serialise without the `/Encrypt` object, `/ID` kept verbatim.
+fn decrypt_with_key(
+    bytes: &[u8],
+    file_key: &[u8],
+    method: crypt_filter::Method,
+    file_id: &[u8],
+) -> Option<Vec<u8>> {
     let table = xref::parse(bytes).ok()?;
     let tr = trailer::parse(bytes).ok()?;
 
@@ -261,9 +374,9 @@ pub(crate) fn decrypt(bytes: &[u8], password: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     for (id, gen, value) in &mut objs {
-        decrypt_value(value, method, &file_key, *id, *gen as u32);
+        decrypt_value(value, method, file_key, *id, *gen as u32);
     }
-    Some(serialize_plain(&objs, tr.root_id, tr.info_id))
+    Some(serialize_plain(&objs, tr.root_id, tr.info_id, file_id))
 }
 
 fn decrypt_value(value: &mut Value, method: crypt_filter::Method, file_key: &[u8], id: u32, gen: u32) {
@@ -295,7 +408,7 @@ fn decrypt_value(value: &mut Value, method: crypt_filter::Method, file_key: &[u8
     }
 }
 
-fn serialize_plain(objs: &[(u32, u16, Value)], root_id: u32, info_id: u32) -> Vec<u8> {
+fn serialize_plain(objs: &[(u32, u16, Value)], root_id: u32, info_id: u32, file_id: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
     let max_id = objs.iter().map(|(id, _, _)| *id).max().unwrap_or(0);
@@ -318,6 +431,10 @@ fn serialize_plain(objs: &[(u32, u16, Value)], root_id: u32, info_id: u32) -> Ve
     out.extend_from_slice(format!(" /Root {root_id} 0 R").as_bytes());
     if info_id != 0 {
         out.extend_from_slice(format!(" /Info {info_id} 0 R").as_bytes());
+    }
+    if !file_id.is_empty() {
+        let id_hex = hex(file_id);
+        out.extend_from_slice(format!(" /ID [<{id_hex}><{id_hex}>]").as_bytes());
     }
     out.extend_from_slice(b" >>\nstartxref\n");
     out.extend_from_slice(xref_at.to_string().as_bytes());

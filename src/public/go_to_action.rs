@@ -138,11 +138,10 @@ impl crate::public::pdf_action::sealed::PdfActionEntries for GoToAction {
         &self,
     ) -> Vec<(&'static str, crate::internal::annotation_io::Entry)> {
         use crate::internal::annotation_io::Entry;
-        // §12.6.4.2: /D is the destination. A destination renders to
-        // its canonical string form, which is what the named-
-        // destination tree stores too.
+        // §12.6.4.2: /D is the destination — an explicit one as its
+        // array, a named one as its name (action_destination T1).
         match &self.destination {
-            Some(d) => vec![("D", Entry::Text(d.to_string()))],
+            Some(d) => vec![("D", Entry::Destination(d.to_string()))],
             None => Vec::new(),
         }
     }

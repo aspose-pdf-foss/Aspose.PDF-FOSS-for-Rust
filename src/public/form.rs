@@ -14,7 +14,27 @@ use crate::public::form_type::FormType;
 use crate::public::page::Page;
 use crate::public::rectangle::Rectangle;
 use crate::public::xfa::XFA;
-use crate::internal::pending::PENDING;
+
+/// A staged field copy, applied at save.
+///
+/// `donor` holds the SOURCE FILE's bytes for an "outer" copy — the
+/// facade reads the file, because the primitive does no I/O. `None`
+/// means the source is a field in this document.
+///
+/// `new_name` is `None` for the outer family, which has NO rename:
+/// the field arrives under the name it has in its own document.
+#[derive(Debug, Clone)]
+pub(crate) struct FieldCopy {
+    pub donor: Option<Vec<u8>>,
+    pub field_name: String,
+    pub new_name: Option<String>,
+    pub page_number: i32,
+    /// The copy's new LOWER-LEFT CORNER, size carried from the source.
+    /// `None` keeps the source's rectangle, stacking the copy on the
+    /// source when they share a page.
+    pub corner: Option<(f32, f32)>,
+}
+
 
 /// A document's interactive form (AcroForm).
 pub struct Form {
@@ -32,6 +52,15 @@ pub struct Form {
     /// Set when a field is added / removed, so `Document::save` knows
     /// to (re)write the catalog's `/AcroForm`.
     dirty: bool,
+    /// Whether a field was REMOVED. The field's dictionary and its
+    /// value stay in the file unless the save rewrites by
+    /// reachability; measured.
+    removed: bool,
+    /// Pages whose shared widgets
+    /// [`make_form_annotations_independent`](Self::make_form_annotations_independent)
+    /// asked to promote, applied at save time.
+    independent_pages: Vec<u64>,
+    field_copies: Vec<FieldCopy>,
     /// Set by [`flatten`](Form::flatten): the save removes the catalog
     /// entry instead of writing a form with no fields.
     flattened: bool,
@@ -65,7 +94,10 @@ impl Default for Form {
             signatures_exist: false,
             signatures_append_only: false,
             dirty: false,
+            removed: false,
             flattened: false,
+            independent_pages: Vec::new(),
+            field_copies: Vec::new(),
         }
     }
 }
@@ -90,9 +122,16 @@ impl Form {
         self.dirty = true;
     }
 
-    /// Remove every field with the given partial name.
+    /// Remove the field with this name: a root field by its name, a
+    /// field inside a family by its FULL name (`Name.First`). The
+    /// partial name of a nested field names nothing — measured.
     pub fn delete_by_name(&mut self, name: &str) {
+        let before = self.fields.len();
         self.fields.retain(|f| f.partial_name() != name);
+        let nested = self.fields.len() == before && self.fields.iter_mut().any(|f| f.remove_child(name));
+        if self.fields.len() != before || nested {
+            self.removed = true;
+        }
         self.dirty = true;
     }
 
@@ -103,6 +142,18 @@ impl Form {
     }
 
     /// Whether the form has been mutated since load.
+    /// Whether a field was removed since load — see the field.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed
+    }
+
+    /// Record a removal of something inside a field — its action — so
+    /// the save compacts the superseded field object away.
+    pub(crate) fn note_removal(&mut self) {
+        self.dirty = true;
+        self.removed = true;
+    }
+
     pub(crate) fn is_dirty(&self) -> bool {
         self.dirty
     }
@@ -131,17 +182,74 @@ impl Form {
         self.flattened
     }
 
-    /// Make the form annotations on a page independent.
+    /// Promote the widgets on `page` out of the multi-appearance fields
+    /// they belong to, so each becomes a field of its own.
     ///
-    /// Not implemented — pending `form_field_page_binding`. Calling
-    /// this panics.
-    pub fn make_form_annotations_independent(&mut self, _page: &Page) {
-        PENDING("form_field_page_binding")
+    /// A field that appears on several pages is a parent dictionary
+    /// carrying `/Kids` and one widget per page (§12.7.3.1). This takes
+    /// the widgets on `page` out of that arrangement: each keeps its
+    /// own geometry and appearance, gains the parent's field entries,
+    /// and gets a name of its own.
+    ///
+    /// Nothing happens until the document is saved, and nothing happens
+    /// at all when the page carries no such widget — a field with a
+    /// single appearance is already independent.
+    ///
+    /// **The names diverge from the reference implementation,
+    /// deliberately.** It names every promoted field `<parent>0` with
+    /// no uniqueness check, so promoting two widgets of one field
+    /// produces two siblings called the same thing — which §12.7.3.1
+    /// forbids, and which leaves a viewer resolving that name with two
+    /// candidates. This takes `<parent>0`, then `<parent>1` and so on.
+    pub fn make_form_annotations_independent(&mut self, page: &Page) {
+        let number = page.number();
+        if !self.independent_pages.contains(&number) {
+            self.independent_pages.push(number);
+        }
+        self.dirty = true;
     }
 
-    /// Whether a field with the given partial name exists.
+    /// The pages whose widgets
+    /// [`make_form_annotations_independent`](Self::make_form_annotations_independent)
+    /// asked to promote, read by the save path.
+    /// One staged field copy, applied at save.
+    ///
+    /// Staged rather than applied at the call because the members that
+    /// request it return nothing, and the operation is a document
+    /// transform over bytes that only exist at save time — the same
+    /// arrangement `independent_pages` uses. A refusal therefore
+    /// surfaces from the save rather than from the call, which is the
+    /// one thing this costs.
+    pub(crate) fn stage_field_copy(&mut self, copy: FieldCopy) {
+        self.field_copies.push(copy);
+        // WITHOUT THIS THE SAVE SHORT-CIRCUITS. `build_plain_save_bytes`
+        // returns the original bytes untouched when no dirty flag is
+        // set, so a staged copy that does not raise one is silently
+        // dropped — which is exactly what happened until the gate
+        // caught it.
+        self.dirty = true;
+    }
+
+    pub(crate) fn field_copies(&self) -> &[FieldCopy] {
+        &self.field_copies
+    }
+
+    pub(crate) fn independent_pages(&self) -> &[u64] {
+        &self.independent_pages
+    }
+
+    /// Whether a ROOT field with this name exists. A field inside a
+    /// family is not a root, so its full name answers false here —
+    /// measured; [`has_field_searching_children`](Self::has_field_searching_children)
+    /// looks inside families.
     pub fn has_field_by_name(&self, name: &str) -> bool {
         self.fields.iter().any(|f| f.partial_name() == name)
+    }
+
+    /// Whether a field with this name exists — among the roots, and,
+    /// when `search_children` is set, inside families by FULL name.
+    pub fn has_field_searching_children(&self, name: &str, search_children: bool) -> bool {
+        self.has_field_by_name(name) || (search_children && self.get_by_name(name).is_some())
     }
 
     /// The number of fields.
@@ -154,27 +262,49 @@ impl Form {
         self.fields.get(index).map(|b| b.as_ref())
     }
 
-    /// The field with the given partial name.
+    /// The root field at a 0-based index, mutably — the canonical index
+    /// indexer, for filling. Marks the form dirty.
+    pub fn get_mut(&mut self, index: usize) -> std::option::Option<&mut dyn Field> {
+        let field = self.fields.get_mut(index)?;
+        self.dirty = true;
+        Some(field.as_mut())
+    }
+
+    /// The field with this name: a root field by its name, a field
+    /// inside a family by its FULL name (`Name.First`, §12.7.3.2).
     pub fn get_by_name(&self, name: &str) -> std::option::Option<&dyn Field> {
+        fn nested<'a>(fields: Vec<&'a dyn Field>, name: &str) -> std::option::Option<&'a dyn Field> {
+            fields.into_iter().find_map(|f| if f.full_name() == name { Some(f) } else { nested(f.child_fields(), name) })
+        }
         self.fields
             .iter()
             .find(|f| f.partial_name() == name)
             .map(|b| b.as_ref())
+            .or_else(|| nested(self.fields.iter().flat_map(|f| f.child_fields()).collect(), name))
     }
 
-    /// The field with the given partial name, mutably.
-    /// Crate-internal: the canonical surface configures a field through
-    /// [`FormEditor`](crate::FormEditor), which needs to reach it.
-    /// Marks the form dirty, since the caller is about to change the
-    /// field and the change has to reach the file.
-    pub(crate) fn get_by_name_mut(&mut self, name: &str) -> std::option::Option<&mut dyn Field> {
-        let found = self.fields.iter_mut().find(|f| f.partial_name() == name);
-        match found {
-            std::option::Option::Some(field) => {
-                self.dirty = true;
-                std::option::Option::Some(field.as_mut())
+    /// The field with this name, mutably — the canonical name indexer
+    /// used to FILL a form: `form.get_by_name_mut("Agree")` then
+    /// `set_value("Yes")`. Named as [`get_by_name`](Self::get_by_name)
+    /// names; marks the form dirty, since the change has to reach the
+    /// file.
+    pub fn get_by_name_mut(&mut self, name: &str) -> std::option::Option<&mut dyn Field> {
+        fn nested<'a>(fields: Vec<&'a mut dyn Field>, name: &str) -> std::option::Option<&'a mut dyn Field> {
+            for f in fields {
+                if f.full_name() == name {
+                    return Some(f);
+                }
+                if let Some(found) = nested(f.child_fields_mut(), name) {
+                    return Some(found);
+                }
             }
-            std::option::Option::None => std::option::Option::None,
+            None
+        }
+        self.get_by_name(name)?;
+        self.dirty = true;
+        match self.fields.iter().position(|f| f.partial_name() == name) {
+            Some(i) => Some(self.fields[i].as_mut()),
+            None => nested(self.fields.iter_mut().flat_map(|f| f.child_fields_mut()).collect(), name),
         }
     }
 

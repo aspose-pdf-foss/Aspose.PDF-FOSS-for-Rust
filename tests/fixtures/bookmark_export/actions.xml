@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="ISO8859-1"?>
+<Bookmark>
+  <Title Color="0 0 0" Page="2 Fit" Action="GoTo">Goes to a page</Title>
+  <Title Color="0 0 0" URI="https://example.org/a&amp;b?x=1&lt;2" Action="URI">Leaves the document</Title>
+  <Title Color="0 0 0">No action at all</Title>
+  <Title Color="0 0 0" Page="1 Fit" Action="GoTo" />
+</Bookmark>

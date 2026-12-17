@@ -23,7 +23,7 @@ mod encrypt_parser;
 use std::fs;
 use std::path::PathBuf;
 
-use encrypt_parser::{authenticate, EncryptDict};
+use encrypt_parser::{authenticate, authenticate_owner, EncryptDict};
 
 fn corpus_dir() -> PathBuf {
     if let Ok(env_dir) = std::env::var("SPECDEV_CORPUS_DIR") {
@@ -166,6 +166,23 @@ fn field_match_agreement_over_corpus() {
             .unwrap_or_else(|e| panic!("authenticate failed for {}: {}",
                                        path.display(), e));
         let mut local: Vec<String> = Vec::new();
+        // The owner path alone: the corpus's user and owner passwords
+        // differ, so it accepts exactly the owner-path cases, with the
+        // same document key.
+        let owner = authenticate_owner(&enc, &c.password, &c.file_id)
+            .unwrap_or_else(|e| panic!("authenticate_owner failed for {}: {}",
+                                       path.display(), e));
+        if owner.authenticated != c.expected_used_owner_path {
+            local.push(format!(
+                "owner-only authenticated: expected={} got={}",
+                c.expected_used_owner_path, owner.authenticated));
+        }
+        if owner.authenticated && owner.file_key != c.expected_file_key {
+            local.push(format!(
+                "owner-only file_key: expected={} got={}",
+                hex_to_string(&c.expected_file_key),
+                hex_to_string(&owner.file_key)));
+        }
         if res.authenticated != c.expected_authenticated {
             local.push(format!(
                 "authenticated: expected={} got={}",

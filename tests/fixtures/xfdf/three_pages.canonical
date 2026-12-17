@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="three_pages.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="sq-p1" rect="10,10,20,20" creationdate="D:20261116100000+01'00'">
+      <contents>square on page 1</contents>
+    </square>
+    <square page="1" date="D:20261116103000+01'00'" flags="print" name="sq-p2" rect="10,10,20,20" creationdate="D:20261116100000+01'00'">
+      <contents>square on page 2</contents>
+    </square>
+    <square page="2" date="D:20261116103000+01'00'" flags="print" name="sq-p3" rect="10,10,20,20" creationdate="D:20261116100000+01'00'">
+      <contents>square on page 3</contents>
+    </square>
+  </annots>
+</xfdf>

@@ -1,0 +1,65 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << >> /Annots [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << >> /Annots [12 0 R 13 0 R] >>
+endobj
+5 0 obj
+<< /Length 0 >>
+stream
+
+endstream
+endobj
+6 0 obj
+<< /Type /Annot /P 3 0 R /Subtype /Text /Rect [100 700 120 720] /T (Alice) /NM (t1) /Contents (one) /Popup 10 0 R >>
+endobj
+7 0 obj
+<< /Type /Annot /P 3 0 R /Subtype /Square /Rect [100 600 200 650] /T (alice) /NM (s1) >>
+endobj
+8 0 obj
+<< /Type /Annot /P 3 0 R /Subtype /Widget /FT /Tx /Rect [100 500 300 520] /T (Alice) >>
+endobj
+9 0 obj
+<< /Type /Annot /P 3 0 R /Subtype /FreeText /Rect [300 700 500 720] /T (Alice ) /NM (f1) /DA (/Helv 12 Tf 0 g) >>
+endobj
+10 0 obj
+<< /Type /Annot /P 3 0 R /Subtype /Popup /Rect [130 650 250 720] /T (Alice) /NM (p1) /Parent 6 0 R >>
+endobj
+11 0 obj
+<< /Type /Annot /P 3 0 R /Subtype /Highlight /Rect [100 400 200 420] /QuadPoints [100 420 200 420 100 400 200 400] /T <FEFF0041006C006900630065> /NM (h1) >>
+endobj
+12 0 obj
+<< /Type /Annot /P 4 0 R /Subtype /Text /Rect [100 700 120 720] /T (Alice) /NM (t2) >>
+endobj
+13 0 obj
+<< /Type /Annot /P 4 0 R /Subtype /Circle /Rect [100 600 200 650] /NM (c2) >>
+endobj
+xref
+0 14
+0000000000 65535 f
+0000000015 00000 n
+0000000064 00000 n
+0000000127 00000 n
+0000000279 00000 n
+0000000407 00000 n
+0000000456 00000 n
+0000000588 00000 n
+0000000692 00000 n
+0000000795 00000 n
+0000000924 00000 n
+0000001042 00000 n
+0000001215 00000 n
+0000001318 00000 n
+trailer
+<< /Size 14 /Root 1 0 R >>
+startxref
+1412
+%%EOF

@@ -46,11 +46,14 @@ pub enum Error {
     /// [`Document::save_to`](crate::Document::save_to) instead.
     NoSourceFilename,
 
-    /// The document has pending `/Info` mutations but the source
-    /// PDF carries no `/Info` indirect — adding a brand-new
-    /// `/Info` object is out of v1 scope. Stage the changes
-    /// through a tool that adds `/Info` first, or rewrite the
-    /// document.
+    /// NO LONGER RAISED, since 1.26.12.
+    ///
+    /// It meant the document had pending `/Info` changes but carried
+    /// no `/Info` dictionary to put them in, and adding one was out of
+    /// scope. A document without `/Info` now GETS one when its
+    /// information is set, as the reference implementation does. The
+    /// variant stays so that code matching on it keeps compiling;
+    /// nothing in this crate constructs it any more.
     NoInfoForUpdate,
 
     /// A rendering device was asked for a page that the document's
@@ -120,8 +123,8 @@ impl fmt::Display for Error {
             ),
             Error::NoInfoForUpdate => write!(
                 f,
-                "Document::save: source carries no /Info indirect; \
-                 adding a new /Info object is out of v1 scope."
+                "Document::save: the document has no /Info dictionary \
+                 to update (no longer returned: a missing /Info is created)"
             ),
             Error::PageNotPersisted => write!(
                 f,

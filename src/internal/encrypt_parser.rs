@@ -114,6 +114,29 @@ pub fn authenticate(
     }
 }
 
+/// Run the owner-password path ALONE (Algorithm 7 for R<5, Algorithm
+/// 12 for R>=5). `authenticated` is true iff `password` is the owner
+/// password — including when it is also the user password, which
+/// [`authenticate`] reports as a user-path match. On success
+/// `used_owner_path` is true and `file_key` is the document key.
+#[allow(dead_code)] // white-box test crates mount this module without its consumer
+pub fn authenticate_owner(
+    enc: &EncryptDict,
+    password: &[u8],
+    file_id: &[u8],
+) -> Result<AuthResult, Error> {
+    validate_dict(enc)?;
+    let key = if enc.r >= 5 {
+        owner_path_v5(enc, truncate_v5(password))
+    } else {
+        owner_path_classic(enc, password, file_id)
+    };
+    Ok(match key {
+        Some(file_key) => AuthResult { authenticated: true, used_owner_path: true, file_key },
+        None => AuthResult { authenticated: false, used_owner_path: false, file_key: Vec::new() },
+    })
+}
+
 #[allow(dead_code)] // reached by Phase E (encryption coverage) beat
 fn validate_dict(enc: &EncryptDict) -> Result<(), Error> {
     match (enc.v, enc.r) {
@@ -185,9 +208,7 @@ fn authenticate_classic(
         });
     }
     // Owner path.
-    let recovered_user = recover_user_password_classic(enc, password, key_len);
-    let owner_user_key = compute_file_key_classic(enc, &recovered_user, file_id, key_len);
-    if check_user_classic(enc, &owner_user_key, file_id) {
+    if let Some(owner_user_key) = owner_path_classic(enc, password, file_id) {
         return Ok(AuthResult {
             authenticated: true,
             used_owner_path: true,
@@ -199,6 +220,33 @@ fn authenticate_classic(
         used_owner_path: false,
         file_key: Vec::new(),
     })
+}
+
+/// Algorithm 7 (R<5): the document key when `password` is the owner
+/// password, else `None`.
+fn owner_path_classic(enc: &EncryptDict, password: &[u8], file_id: &[u8]) -> Option<Vec<u8>> {
+    let key_len = (enc.length_bits / 8) as usize;
+    let recovered_user = recover_user_password_classic(enc, password, key_len);
+    let key = compute_file_key_classic(enc, &recovered_user, file_id, key_len);
+    check_user_classic(enc, &key, file_id).then_some(key)
+}
+
+/// PDF 2.0 §7.6.4.3.4 caps password input at 127 bytes.
+fn truncate_v5(password: &[u8]) -> &[u8] {
+    &password[..password.len().min(127)]
+}
+
+/// Algorithm 12 (R>=5): the document key (recovered from /OE) when
+/// `password` is the owner password, else `None`.
+fn owner_path_v5(enc: &EncryptDict, pwd: &[u8]) -> Option<Vec<u8>> {
+    let o_validation_salt = &enc.o[32..40];
+    let o_key_salt = &enc.o[40..48];
+    let owner_validation = hash_v5(enc.r, pwd, o_validation_salt, &enc.u);
+    if owner_validation[..] != enc.o[..32] {
+        return None;
+    }
+    let intermediate = hash_v5(enc.r, pwd, o_key_salt, &enc.u);
+    Some(aes_cbc::decrypt_no_pad(&intermediate, &[0u8; 16], &enc.oe).expect("aes-cbc decrypt /OE"))
 }
 
 /// Algorithm 2 (R<5): compute the file encryption key from a
@@ -323,18 +371,12 @@ fn authenticate_v5(
     // PDF 2.0 §7.6.4.3.4 caps password input at 127 bytes for
     // R=6; R=5 has no explicit cap but pikepdf truncates the
     // same way. Treat the input as already SASLprep-normalised.
-    let pwd: &[u8] = if password.len() > 127 {
-        &password[..127]
-    } else {
-        password
-    };
+    let pwd = truncate_v5(password);
 
     // /U layout for R>=5: 0..32 = validation hash, 32..40 =
     // validation salt, 40..48 = key salt.
     let u_validation_salt = &enc.u[32..40];
     let u_key_salt = &enc.u[40..48];
-    let o_validation_salt = &enc.o[32..40];
-    let o_key_salt = &enc.o[40..48];
 
     // -- User path --
     let user_validation = hash_v5(enc.r, pwd, u_validation_salt, &[]);
@@ -350,11 +392,7 @@ fn authenticate_v5(
     }
 
     // -- Owner path --
-    let owner_validation = hash_v5(enc.r, pwd, o_validation_salt, &enc.u);
-    if owner_validation[..] == enc.o[..32] {
-        let intermediate = hash_v5(enc.r, pwd, o_key_salt, &enc.u);
-        let key = aes_cbc::decrypt_no_pad(&intermediate, &[0u8; 16], &enc.oe)
-            .expect("aes-cbc decrypt /OE");
+    if let Some(key) = owner_path_v5(enc, pwd) {
         return Ok(AuthResult {
             authenticated: true,
             used_owner_path: true,

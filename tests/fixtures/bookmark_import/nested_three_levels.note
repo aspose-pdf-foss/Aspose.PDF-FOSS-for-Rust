@@ -1,0 +1,3 @@
+THE NEGATIVE CONTROL FOR TITLE TEXT. The parent has text of its OWN
+next to its child element. A reader taking the full text content gives the
+parent the title `ParentChildGrandchild` and fails here.

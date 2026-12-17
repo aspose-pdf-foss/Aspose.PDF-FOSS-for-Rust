@@ -1,0 +1,93 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R] >>
+endobj
+4 0 obj
+<< /Type /Annot /Subtype /Text /Rect [50 700 75 725] /P 3 0 R /NM (a1) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Alice) /Contents (A sticky note body) /Subj (Note subject) /F 4 /C [1 1 0] /Name /Comment /Open true >>
+endobj
+5 0 obj
+<< /Type /Annot /Subtype /Square /Rect [100 600 250 680] /P 3 0 R /NM (a2) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Bob) /Contents (A square) /F 4 /C [1 0 0] /IC [0.678 0.847 0.902] /CA 0.75 /BS << /W 3 /S /S >> >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Circle /Rect [300 600 420 680] /P 3 0 R /NM (a3) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Bob) /Contents (A circle) /F 4 /C [0 0.502 0] /IC [1 0.753 0.796] >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Line /Rect [50 500 300 560] /P 3 0 R /NM (a4) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Carol) /Contents (A line) /F 4 /C [0 0 1] /L [60 510 290 550] /LE [/OpenArrow /ClosedArrow] >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [50 450 200 470] /P 3 0 R /NM (a5) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Dave) /Contents (Highlighted) /F 4 /C [1 0.647 0] /QuadPoints [50 470 200 470 50 450 200 450] >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Underline /Rect [50 420 200 440] /P 3 0 R /NM (a6) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Ivan) /Contents (Underlined) /F 4 /C [0 1 1] /QuadPoints [50 440 200 440 50 420 200 420] >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /StrikeOut /Rect [50 390 200 410] /P 3 0 R /NM (a7) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Judy) /Contents (Struck out) /F 4 /C [1 0 1] /QuadPoints [50 410 200 410 50 390 200 390] >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Squiggly /Rect [50 360 200 380] /P 3 0 R /NM (a8) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Ken) /Contents (Squiggly) /F 4 /C [0.502 0.502 0.502] /QuadPoints [50 380 200 380 50 360 200 360] >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /FreeText /Rect [50 280 300 340] /P 3 0 R /NM (a9) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Erin) /Contents (Free text body) /F 4 /DS (font: Helv 12pt;color: #000000) /DA ( 0 0 0 rg /Helv 12.000 Tf) >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Ink /Rect [50 230 150 270] /P 3 0 R /NM (a10) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Frank) /Contents (Ink scribble) /F 4 /C [0.502 0 0.502] /InkList [[60 240 90 260 120 240] [130 240 145 255]] >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Polygon /Rect [210 160 320 230] /P 3 0 R /NM (a11) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Grace) /Contents (A polygon) /F 4 /C [0.647 0.165 0.165] /Vertices [210 160 320 160 265 230] >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /PolyLine /Rect [340 160 520 230] /P 3 0 R /NM (a12) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Leo) /Contents (A polyline) /F 4 /C [0 0 0.502] /Vertices [340 160 430 230 520 160] >>
+endobj
+16 0 obj
+<< /Type /Annot /Subtype /Stamp /Rect [50 90 190 140] /P 3 0 R /NM (a13) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Heidi) /Contents (A stamp) /F 4 >>
+endobj
+17 0 obj
+<< /Type /Annot /Subtype /Caret /Rect [210 90 240 120] /P 3 0 R /NM (a14) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Mallory) /Contents (A caret) /F 4 >>
+endobj
+18 0 obj
+<< /Type /Annot /Subtype /FileAttachment /Rect [300 90 320 110] /P 3 0 R /NM (a15) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Rupert) /Contents (see attachment) /F 4 /FS << /Type /Filespec /F (payload.txt) /EF << /F 20 0 R >> >> >>
+endobj
+19 0 obj
+<< /Type /Annot /Subtype /Redact /Rect [400 90 500 120] /P 3 0 R /NM (a16) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Nadia) /Contents (A redaction) /F 4 /OverlayText () >>
+endobj
+20 0 obj
+<< /Type /EmbeddedFile /Length 16 /Params << /Size 16 /ModDate (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') >> >>
+stream
+attached payload
+endstream
+endobj
+xref
+0 21
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000325 00000 n 
+0000000588 00000 n 
+0000000850 00000 n 
+0000001082 00000 n 
+0000001337 00000 n 
+0000001599 00000 n 
+0000001856 00000 n 
+0000002114 00000 n 
+0000002380 00000 n 
+0000002655 00000 n 
+0000002928 00000 n 
+0000003190 00000 n 
+0000003444 00000 n 
+0000003641 00000 n 
+0000003841 00000 n 
+0000004119 00000 n 
+0000004338 00000 n 
+trailer
+<< /Size 21 /Root 1 0 R /ID [<0123456789ABCDEF0123456789ABCDEF> <FEDCBA9876543210FEDCBA9876543210>] >>
+startxref
+4523
+%%EOF

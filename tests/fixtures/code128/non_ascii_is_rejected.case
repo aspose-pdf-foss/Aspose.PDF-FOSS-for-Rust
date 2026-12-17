@@ -1,0 +1,17 @@
+# Hand-authored corpus for the code128 freeze gate.
+# Two-oracle agreement, both at authoring time:
+#   * Aspose.PDF for .NET 26.4.0, TextBoxField.AddBarcode — the element
+#     widths read back out of the appearance stream it draws.
+#   * A closed-form encoder computed from code128.yaml alone: its table,
+#     the starting-set rule, the two switch thresholds and the weighted
+#     modulo-103 checksum.
+# This file was written only because the two agreed element for element.
+#
+# `data_hex` is the input as UTF-8 hex, so nothing here needs quoting —
+# the corpus includes a space, a backslash, parentheses and a '#'.
+
+# input: 'café'
+# The canonical refuses this too: FormatException: Invalid barcode format : '233' is illegal character for the barcode 128.
+op encode
+data_hex 636166c3a9
+expected_error unsupported_character

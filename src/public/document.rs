@@ -37,9 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::internal::{
-    agl,
     encoding::Encoding,
-    encoding_tables::{self, Encoding as PdfEnc},
     flate,
     objects::{self, IndirectObject, Value},
     pages_tree, pdf_writer_incremental, trailer,
@@ -84,6 +82,11 @@ pub struct Document {
     /// [`Document::save`] from verbatim round-trip to an
     /// incremental update tail.
     dirty: bool,
+    /// A removal recorded by something that has no collection of its own
+    /// to carry the flag — the catalog's open action, a stamp deleted
+    /// through the content editor. Makes the save end in a compaction,
+    /// like every other removal's flag does.
+    removal_noted: std::cell::Cell<bool>,
     /// Outline (bookmark) tree, exposed via [`Document::outlines`].
     /// Parsed from the catalog's `/Outlines` on load, written back as
     /// an incremental update when mutated.
@@ -111,8 +114,17 @@ pub struct Document {
     form: Form,
     /// Whether the source document carries a `/Encrypt` dictionary.
     is_encrypted: bool,
-    /// The document permission flags (`/Encrypt /P`), or all-allowed
-    /// (`-1`) for a plain document.
+    /// The security handler an encrypted source was opened under; the
+    /// document holds the decrypted objects, and a save puts this
+    /// protection back unless it is decrypted or re-encrypted.
+    opened_handler: Option<crate::internal::document_encrypt::Handler>,
+    /// Whether the opening password was the owner's.
+    opened_as_owner: bool,
+    /// The encrypted file as it was read, for the facades that work on
+    /// the stored bytes rather than the document model.
+    opened_source: Option<Vec<u8>>,
+    /// The document permission flags (`/Encrypt /P` as stored), or every
+    /// flag for a plain document.
     permissions: i32,
     /// Staged encryption captured by [`Document::encrypt`]; applied on
     /// the next save.
@@ -129,6 +141,11 @@ pub struct Document {
     /// Set by any viewer-preference setter; triggers the catalog
     /// write-back on the next save.
     viewer_prefs_dirty: bool,
+    /// Catalog action edits staged for the next save, IN CALL ORDER.
+    /// The order is load-bearing: setting an open action and then
+    /// removing it leaves none, while removing and then setting leaves
+    /// the action, so these cannot collapse into a value plus a flag.
+    catalog_ops: Vec<crate::internal::catalog_actions_io::Op>,
 }
 
 /// Encryption parameters staged by [`Document::encrypt`] until the next
@@ -163,16 +180,19 @@ impl StagedEncryption {
     }
 }
 
-/// All permission bits set — the value [`Document::permissions`]
-/// reports for a plain (unencrypted) document.
-const ALL_PERMISSIONS: i32 = -1;
+/// Every permission flag the format defines (§7.6.3.2 Table 22: print,
+/// modify, copy, annotate, fill in, accessibility copy, assemble,
+/// high-quality print) — the value [`Document::permissions`] reports
+/// for a plain document, and the mask it applies to a file's `/P`,
+/// whose other bits are reserved.
+const ALL_PERMISSIONS: i32 = 3900;
 
 /// A named destination loaded from a PDF's `/Names /Dests` tree. Holds
 /// the reconstructed canonical destination string (e.g.
 /// `"1 XYZ 100 700 2"`); its [`Display`] is that string, so it satisfies
 /// [`IAppointment`](crate::IAppointment).
 #[derive(Debug)]
-struct LoadedDestination(String);
+pub(crate) struct LoadedDestination(pub(crate) String);
 
 impl std::fmt::Display for LoadedDestination {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -208,6 +228,9 @@ fn loaded_outline_item(
     if let Some(action) = &data.carried_action {
         item.set_carried_action(action.clone());
     }
+    if let Some(colour) = data.colour {
+        item.set_carried_colour(colour);
+    }
     for child in &data.children {
         item.add(&loaded_outline_item(root, child));
     }
@@ -235,10 +258,59 @@ fn snapshot_outline_item(
             .action()
             .and_then(|a| crate::public::pdf_action::action_entry(a.as_ref())),
         carried_action: item.carried_action(),
+        colour: item.carried_colour(),
         children: (1..=item.count() as i32)
             .map(|i| snapshot_outline_item(&item.get(i)))
             .collect(),
     }
+}
+
+/// The writer's view of one field of the model — and, for a family,
+/// of its child fields, which are written in place (`acroform_io` trap 7).
+fn field_spec(f: &dyn crate::public::field::Field, working: &[u8]) -> Option<crate::internal::acroform_io::FieldSpec> {
+    let page_leaf_id = crate::internal::acroform_io::page_leaf_for_number(working, f.page_index())?;
+    let r = f.rect();
+    Some(crate::internal::acroform_io::FieldSpec {
+        ft: String::from_utf8_lossy(f.pdf_field_type()).into_owned(),
+        partial_name: f.partial_name().to_string(),
+        alternate_name: f.alternate_name().to_string(),
+        mapping_name: f.mapping_name().to_string(),
+        value: f.value().to_string(),
+        rect: [r.llx(), r.lly(), r.urx(), r.ury()],
+        page_leaf_id,
+        read_only: f.read_only(),
+        required: f.required(),
+        exportable: f.exportable(),
+        // §12.5.3: a field with no flags of its own is written as Print,
+        // which is what a form field is for; anything the caller set is
+        // kept.
+        appearance_flags: match f.flags() {
+            crate::public::annotation_flags::AnnotationFlags::Default => 4,
+            other => other as i64,
+        },
+        flags: f.pdf_field_flags(),
+        // A field IS a widget here (§12.7.3.1 merges the two objects), so
+        // it carries the widget's own entries — the activation action
+        // above all — alongside the ones its field type contributes.
+        entries: field_entries(f),
+        // Whatever the model does not name, straight back out again.
+        carried: f.carried_entries(),
+        family_id: f.family_id(),
+        node_id: f.node_id(),
+        loaded_value: f.loaded_value().map(str::to_string),
+        option_widgets: f
+            .option_widgets()
+            .into_iter()
+            .filter_map(|(state, r, page)| {
+                Some(crate::internal::acroform_io::OptionWidget {
+                    state,
+                    rect: rect_tuple(r),
+                    page_leaf_id: crate::internal::acroform_io::page_leaf_for_number(working, page)?,
+                })
+            })
+            .collect(),
+        children: f.child_fields().into_iter().filter_map(|c| field_spec(c, working)).collect(),
+    })
 }
 
 /// A public rectangle as the four numbers the geometry writer takes.
@@ -319,18 +391,50 @@ impl Document {
     /// against the in-memory model. The source filename is
     /// retained so [`Document::save`] (no-arg) can write back
     /// to the same location.
+    ///
+    /// An encrypted file opens only when its user password is empty;
+    /// otherwise this returns [`Error::InvalidPdf`] — use
+    /// [`Document::open_with_password`].
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        let bytes = fs::read(path)?;
-        Self::build(bytes, Some(path.to_path_buf()))
+        Self::open_with_password(path, "")
     }
 
     /// Open the PDF from an in-memory byte buffer. No source
     /// filename is retained; the document can only be saved
     /// via [`Document::save_to`] or
-    /// [`Document::save_to_writer`].
+    /// [`Document::save_to_writer`]. An encrypted buffer opens only
+    /// when its user password is empty.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, Error> {
-        Self::build(bytes, None)
+        Self::build_unlocked(bytes, "", None)
+    }
+
+    /// Open the in-memory PDF `bytes` with `password`, as
+    /// [`open_with_password`](Self::open_with_password) opens a file.
+    pub(crate) fn from_bytes_with_password(bytes: Vec<u8>, password: &str) -> Result<Self, Error> {
+        Self::build_unlocked(bytes, password, None)
+    }
+
+    /// Open `bytes` with `password`: a plain document is built as it
+    /// is; an encrypted one is decrypted in memory and keeps its
+    /// security handler, so saving it without [`Document::decrypt`]
+    /// puts the same protection back. A password that opens it
+    /// neither as user nor as owner refuses it.
+    fn build_unlocked(bytes: Vec<u8>, password: &str, path: Option<PathBuf>) -> Result<Self, Error> {
+        use crate::internal::document_encrypt;
+        match document_encrypt::unlock(&bytes, password.as_bytes()) {
+            Ok(None) => Self::build(bytes, path),
+            Ok(Some(unlocked)) => {
+                let source = bytes;
+                let mut doc = Self::build(unlocked.plain, path)?;
+                doc.opened_source = Some(source);
+                doc.is_encrypted = true;
+                doc.permissions = unlocked.handler.permissions();
+                doc.opened_as_owner = unlocked.opened_as_owner;
+                doc.opened_handler = Some(unlocked.handler);
+                Ok(doc)
+            }
+            Err(()) => Err(Error::InvalidPdf("incorrect document password".into())),
+        }
     }
 
     /// Import an SVG file as a single-page PDF document sized to the
@@ -354,6 +458,9 @@ impl Document {
 
         let mut info = DocumentInfo::new();
         let (info_object_id, info_object_gen) = load_info(&bytes, &mut info)?;
+        // Loaded, not edited: start clean, or every opened document
+        // would rewrite its info on save.
+        info.mark_clean();
 
         let metadata = load_metadata(&bytes)?;
 
@@ -430,6 +537,7 @@ impl Document {
             info_object_id,
             info_object_gen,
             dirty: false,
+            removal_noted: std::cell::Cell::new(false),
             outlines,
             edits,
             named_destinations,
@@ -438,6 +546,9 @@ impl Document {
             form,
             is_encrypted,
             permissions,
+            opened_handler: None,
+            opened_as_owner: false,
+            opened_source: None,
             staged_encryption: None,
             direction: vp.direction.unwrap_or_default(),
             page_mode: vp.page_mode.unwrap_or_default(),
@@ -446,6 +557,7 @@ impl Document {
             duplex: vp.duplex.unwrap_or_default(),
             print_scaling: vp.print_scaling.unwrap_or_default(),
             viewer_prefs_dirty: false,
+            catalog_ops: Vec::new(),
         })
     }
 
@@ -454,15 +566,23 @@ impl Document {
     /// password is incorrect. A plain (unencrypted) document opens
     /// regardless of the password. Mirrors the canonical
     /// `Document(fileName, password)` constructor.
+    ///
+    /// The document is decrypted in memory — its text, pages and
+    /// fields read as in a plain file — and still reports
+    /// [`is_encrypted`](Self::is_encrypted) with the file's
+    /// [`permissions`](Self::permissions). Saving it keeps the file's
+    /// protection: the saved file opens with the same user and owner
+    /// passwords. [`decrypt`](Self::decrypt) removes it,
+    /// [`encrypt`](Self::encrypt) replaces it and
+    /// [`change_passwords`](Self::change_passwords) changes its
+    /// passwords.
     pub fn open_with_password(
         path: impl AsRef<Path>,
         password: &str,
     ) -> Result<Self, Error> {
         let path = path.as_ref();
         let bytes = fs::read(path)?;
-        crate::internal::document_encrypt::authenticate(&bytes, password.as_bytes())
-            .map_err(|_| Error::InvalidPdf("incorrect document password".into()))?;
-        Self::build(bytes, Some(path.to_path_buf()))
+        Self::build_unlocked(bytes, password, Some(path.to_path_buf()))
     }
 
     /// Whether the document is encrypted (or staged for encryption).
@@ -472,14 +592,17 @@ impl Document {
 
     /// The document access-permission flags. Reflects the staged
     /// permissions after [`Document::encrypt`], the source `/Encrypt /P`
-    /// for an encrypted document, or all-allowed (`-1`) for a plain
-    /// document. Combine with [`Permissions`](crate::Permissions) bits
-    /// to test a capability.
+    /// for an encrypted document, or every flag (`3900`) for a plain
+    /// document — only the flags [`Permissions`](crate::Permissions)
+    /// defines, never the reserved bits a file's `/P` also carries.
+    /// Combine with [`Permissions`](crate::Permissions) bits to test a
+    /// capability.
     pub fn permissions(&self) -> i32 {
-        match &self.staged_encryption {
+        let raw = match &self.staged_encryption {
             Some(s) => s.permissions,
             None => self.permissions,
-        }
+        };
+        raw & ALL_PERMISSIONS
     }
 
     /// Stage encryption with `user_password` / `owner_password`, the
@@ -531,8 +654,14 @@ impl Document {
     ) {
         use crate::public::permissions::Permissions;
         let mut p = Permissions::NONE;
+        // Printing is two grants: PRINT_DOCUMENT allows it at all,
+        // PRINTING_QUALITY at full quality. Degraded printing is the
+        // first without the second.
         if privilege.allow_print() {
             p = p | Permissions::PRINT_DOCUMENT;
+            if !privilege.allow_degraded_printing() {
+                p = p | Permissions::PRINTING_QUALITY;
+            }
         }
         if privilege.allow_modify_contents() {
             p = p | Permissions::MODIFY_CONTENT;
@@ -552,35 +681,86 @@ impl Document {
         if privilege.allow_assembly() {
             p = p | Permissions::ASSEMBLE_DOCUMENT;
         }
-        if privilege.allow_degraded_printing() {
-            p = p | Permissions::PRINTING_QUALITY;
-        }
         self.encrypt_with_metadata(user_password, owner_password, p, algorithm, encrypt_metadata);
     }
 
-    /// Remove staged encryption (the next save writes the document
-    /// unencrypted). Mirrors canonical `Document.Decrypt()`.
+    /// Remove the document's protection: the encryption it was opened
+    /// with and any staged by [`encrypt`](Self::encrypt). The next save
+    /// writes the document unencrypted. Accepted after opening with
+    /// either password. Mirrors canonical `Document.Decrypt()`.
     pub fn decrypt(&mut self) {
         self.staged_encryption = None;
+        self.opened_handler = None;
+        self.opened_source = None;
         self.is_encrypted = false;
         self.permissions = ALL_PERMISSIONS;
     }
 
-    /// Re-stage encryption with new passwords, preserving the current
-    /// permissions and cipher. Mirrors canonical
+    /// Change the document's passwords, keeping its permissions and
+    /// cipher; the old passwords no longer open the saved file.
+    /// `owner_password` must be the document's owner password — the
+    /// user password, which opens the document, does not authorise
+    /// changing its security. For encryption staged by
+    /// [`encrypt`](Self::encrypt) and not yet saved, it must equal the
+    /// staged owner password. Mirrors canonical
     /// `Document.ChangePasswords(ownerPassword, newUserPassword,
-    /// newOwnerPassword)` — the first argument authenticates and is
-    /// accepted but not retained.
+    /// newOwnerPassword)`.
+    ///
+    /// Returns [`Error::InvalidPdf`] when `owner_password` is not the
+    /// owner password, or when the document is not encrypted.
     pub fn change_passwords(
         &mut self,
-        _owner_password: &str,
+        owner_password: &str,
         new_user_password: impl Into<String>,
         new_owner_password: impl Into<String>,
-    ) {
+    ) -> Result<(), Error> {
+        use crate::public::crypto_algorithm::CryptoAlgorithm;
+        let refused = || Error::InvalidPdf("the owner password is incorrect".into());
         if let Some(s) = self.staged_encryption.as_mut() {
+            if s.owner_password != owner_password {
+                return Err(refused());
+            }
             s.user_password = new_user_password.into();
             s.owner_password = new_owner_password.into();
+            return Ok(());
         }
+        let Some(handler) = &self.opened_handler else {
+            return Err(Error::InvalidPdf("the document is not encrypted".into()));
+        };
+        if !handler.is_owner_password(owner_password.as_bytes()) {
+            return Err(refused());
+        }
+        let algorithm = match handler.variant() {
+            (v, _, _) if v >= 5 => CryptoAlgorithm::Aesx256,
+            (4, _, _) => CryptoAlgorithm::Aesx128,
+            (_, _, 40) => CryptoAlgorithm::Rc4x40,
+            _ => CryptoAlgorithm::Rc4x128,
+        };
+        self.staged_encryption = Some(StagedEncryption {
+            user_password: new_user_password.into(),
+            owner_password: new_owner_password.into(),
+            permissions: handler.permissions(),
+            algorithm,
+            encrypt_metadata: handler.encrypt_metadata(),
+        });
+        Ok(())
+    }
+
+    /// The security handler the document was opened under, while it
+    /// still applies (not decrypted).
+    pub(crate) fn opened_handler(&self) -> Option<&crate::internal::document_encrypt::Handler> {
+        self.opened_handler.as_ref()
+    }
+
+    /// Whether the opening password authenticated as the owner's.
+    pub(crate) fn opened_as_owner(&self) -> bool {
+        self.opened_as_owner
+    }
+
+    /// The document's bytes as stored: the encrypted file it was opened
+    /// from, else the bytes the model was built over.
+    pub(crate) fn stored_bytes(&self) -> &[u8] {
+        self.opened_source.as_deref().unwrap_or_else(|| self.internal_bytes())
     }
 
     /// Borrowed [`PageCollection`] over this document's pages.
@@ -680,12 +860,10 @@ impl Document {
         &self.metadata
     }
 
-    /// Mutable [`Metadata`]. Mutations through this borrow
-    /// update the in-memory view but do NOT mark the document
-    /// for incremental save — persisted XMP updates are out of
-    /// v1 scope (the canonical surface persists XMP through
-    /// `Document.Save`, but the incremental-write path for
-    /// streams lands in a later beat).
+    /// Mutable [`Metadata`]. A change through this borrow is
+    /// written on the next save: the XMP `/Metadata` stream is
+    /// rewritten in place, or created and referenced from the
+    /// catalog when the document had none.
     pub fn metadata_mut(&mut self) -> &mut Metadata {
         &mut self.metadata
     }
@@ -700,6 +878,14 @@ impl Document {
         self.bytes.as_ref()
     }
 
+    /// The path this document was opened from, when it was opened from
+    /// one. A document built in memory or from a byte buffer has none.
+    /// Crate-internal: the XFDF export needs it for `f/@href`, which
+    /// the serialiser will not invent.
+    pub(crate) fn source_path(&self) -> Option<&std::path::Path> {
+        self.source_path.as_deref()
+    }
+
     /// Set `/Info /Title` and mark the document for incremental
     /// update on the next [`Document::save`] /
     /// [`Document::save_to`] / [`Document::save_to_writer`]
@@ -707,6 +893,44 @@ impl Document {
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.info.set_title(title);
         self.dirty = true;
+    }
+
+    /// Stage a document additional action for the catalog's `/AA`
+    /// (§12.6.4.4), written on the next save.
+    ///
+    /// `event` chooses the catalog entry: one of `WC`, `WS`, `DS`, `WP`,
+    /// `DP` stages an `/AA` entry, while `DO` stages a replacement for
+    /// `/OpenAction` — it is not an `/AA` key at all. Any other string
+    /// is DISCARDED here and nothing is written for it, which is what
+    /// the canonical implementation does: it accepts any string at its
+    /// entry point and silently writes no entry for one it does not
+    /// know.
+    ///
+    /// Staging the same event twice leaves the later script in force.
+    ///
+    /// Crate-internal: reached through
+    /// [`PdfContentEditor::add_document_additional_action`](crate::PdfContentEditor::add_document_additional_action).
+    pub(crate) fn add_additional_action(&mut self, event: &str, code: &str) {
+        if let Some(op) = crate::internal::catalog_actions_io::op_for(event, code) {
+            self.catalog_ops.push(op);
+        }
+    }
+
+    /// Stage removal of the catalog's `/OpenAction` (§12.3.2), applied
+    /// on the next save. Harmless on a document that has none.
+    ///
+    /// Crate-internal: reached through
+    /// [`PdfContentEditor::remove_document_open_action`](crate::PdfContentEditor::remove_document_open_action).
+    pub(crate) fn remove_open_action(&mut self) {
+        self.catalog_ops.push(crate::internal::catalog_actions_io::Op::RemoveOpenAction);
+        // The action — JavaScript, usually — stays in the file behind the
+        // new catalog unless the save compacts.
+        self.note_removal();
+    }
+
+    /// Record a removal that has no collection of its own to carry it.
+    pub(crate) fn note_removal(&self) {
+        self.removal_noted.set(true);
     }
 
     /// The predominant reading order (`/ViewerPreferences /Direction`).
@@ -895,13 +1119,16 @@ impl Document {
 
     fn build_save_bytes(&self) -> Result<Vec<u8>, Error> {
         let plain = self.build_plain_save_bytes()?;
-        match &self.staged_encryption {
-            Some(s) => {
+        let failed = || Error::InvalidPdf("encryption failed".into());
+        match (&self.staged_encryption, &self.opened_handler) {
+            (Some(s), _) => {
                 let params = s.to_params();
-                crate::internal::document_encrypt::encrypt(&plain, &params)
-                    .ok_or_else(|| Error::InvalidPdf("encryption failed".into()))
+                crate::internal::document_encrypt::encrypt(&plain, &params).ok_or_else(failed)
             }
-            None => Ok(plain),
+            (None, Some(handler)) => {
+                crate::internal::document_encrypt::reencrypt(&plain, handler).ok_or_else(failed)
+            }
+            (None, None) => Ok(plain),
         }
     }
 
@@ -929,7 +1156,10 @@ impl Document {
         let form_dirty = self.form.is_dirty();
         let geometry_dirty = self.pages.iter().any(|p| p.geometry.borrow().dirty);
         let pages_dirty = self.pages.is_dirty();
-        if !self.dirty
+        let catalog_actions_dirty = !self.catalog_ops.is_empty();
+        let info_dirty = self.dirty || self.info.is_dirty();
+        if !info_dirty
+            && !self.removal_noted.get()
             && !metadata_dirty
             && !edits_dirty
             && !named_dests_dirty
@@ -942,24 +1172,38 @@ impl Document {
             && !geometry_dirty
             && !pages_dirty
             && !self.viewer_prefs_dirty
+            && !catalog_actions_dirty
         {
             return Ok((*self.bytes).clone());
         }
 
         let mut working: Vec<u8> = (*self.bytes).clone();
 
-        if self.dirty {
-            if self.info_object_id == 0 {
-                return Err(Error::NoInfoForUpdate);
-            }
+        if info_dirty {
             let dict = build_info_dict(&self.info);
-            let info_dirty = [pdf_writer_incremental::DirtyObject {
-                id: self.info_object_id,
-                generation: self.info_object_gen,
-                value: dict,
-            }];
-            working = pdf_writer_incremental::append_incremental(
-                &working, &info_dirty)?;
+            if self.info_object_id == 0 {
+                // NO `/Info` YET: create one, as the canonical does — a
+                // document that arrived without an info dictionary can
+                // still be given one.
+                let size = crate::internal::trailer::parse(&working)
+                    .map_err(|e| Error::InvalidPdf(format!("trailer: {e:?}")))?
+                    .size as u32;
+                let new_info = [pdf_writer_incremental::DirtyObject {
+                    id: size,
+                    generation: 0,
+                    value: dict,
+                }];
+                working = pdf_writer_incremental::append_incremental_with_info(
+                    &working, &new_info, size)?;
+            } else {
+                let info_dirty = [pdf_writer_incremental::DirtyObject {
+                    id: self.info_object_id,
+                    generation: self.info_object_gen,
+                    value: dict,
+                }];
+                working = pdf_writer_incremental::append_incremental(
+                    &working, &info_dirty)?;
+            }
         }
 
         if pages_dirty {
@@ -1004,6 +1248,16 @@ impl Document {
 
         if self.viewer_prefs_dirty {
             working = self.append_viewer_prefs_update(working)?;
+        }
+
+        if catalog_actions_dirty {
+            // Forgiving by design: a document whose catalog cannot be
+            // found keeps its bytes rather than failing the whole save.
+            if let Some(updated) =
+                crate::internal::catalog_actions_io::append(&working, &self.catalog_ops)
+            {
+                working = updated;
+            }
         }
 
         if redactions_dirty {
@@ -1178,6 +1432,21 @@ impl Document {
             }
         }
 
+        // Promoting a page's shared widgets runs BEFORE the field
+        // rewrite below: it rearranges /Fields, and the rewrite would
+        // otherwise overwrite the result with the model's own view, in
+        // which a /Kids family is one field and its promoted widgets do
+        // not exist.
+        for number in self.form.independent_pages() {
+            if let Ok(page_number) = i32::try_from(*number) {
+                if let Some(updated) =
+                    crate::internal::acroform_io::make_independent(&working, page_number)
+                {
+                    working = updated;
+                }
+            }
+        }
+
         if form_dirty && self.form.is_flattened() {
             // §12.7.2: the form IS the catalog's /AcroForm, so a
             // flattened document has that entry removed rather than a
@@ -1186,48 +1455,83 @@ impl Document {
                 working = updated;
             }
         } else if form_dirty {
-            let specs: Vec<crate::internal::acroform_io::FieldSpec> = self
-                .form
-                .fields()
-                .iter()
-                .filter_map(|f| {
-                    let page_number = f.page_index();
-                    let page_leaf_id =
-                        crate::internal::acroform_io::page_leaf_for_number(&working, page_number)?;
-                    let r = f.rect();
-                    Some(crate::internal::acroform_io::FieldSpec {
-                        ft: String::from_utf8_lossy(f.pdf_field_type()).into_owned(),
-                        partial_name: f.partial_name().to_string(),
-                        alternate_name: f.alternate_name().to_string(),
-                        mapping_name: f.mapping_name().to_string(),
-                        value: f.value().to_string(),
-                        rect: [r.llx(), r.lly(), r.urx(), r.ury()],
-                        page_leaf_id,
-                        read_only: f.read_only(),
-                        required: f.required(),
-                        exportable: f.exportable(),
-                        // §12.5.3: a field with no flags of its own is
-                        // written as Print, which is what a form field
-                        // is for; anything the caller set is kept.
-                        appearance_flags: match f.flags() {
-                            crate::public::annotation_flags::AnnotationFlags::Default => 4,
-                            other => other as i64,
-                        },
-                        flags: f.pdf_field_flags(),
-                        // A field IS a widget here (§12.7.3.1 merges the
-                        // two objects), so it carries the widget's own
-                        // entries — the activation action above all —
-                        // alongside the ones its field type contributes.
-                        entries: field_entries(f.as_ref()),
-                    })
-                })
-                .collect();
+            let specs: Vec<crate::internal::acroform_io::FieldSpec> =
+                self.form.fields().iter().filter_map(|f| field_spec(f.as_ref(), &working)).collect();
             if let Some(updated) = crate::internal::acroform_io::append(&working, &specs) {
                 working = updated;
             }
         }
 
+        // FIELD COPIES RUN AFTER THE FORM WRITER, and the order is
+        // load-bearing. The writer rebuilds `/AcroForm` and its
+        // `/Fields` from the public model, which knows nothing about a
+        // staged copy — so a copy applied BEFORE it is written to the
+        // bytes and then clobbered. The gate caught exactly that: the
+        // copy's object was in the file, carrying its `/Opt`, while
+        // `/Fields` listed only the source.
+        for request in self.form.field_copies() {
+            let source = match request.donor.as_deref() {
+                Some(bytes) => crate::internal::form_field_copy::Source::Outer {
+                    bytes,
+                    field_name: &request.field_name,
+                },
+                None => crate::internal::form_field_copy::Source::Inner(&request.field_name),
+            };
+            let placement = crate::internal::form_field_copy::Placement {
+                new_name: request.new_name.as_deref(),
+                page_number: request.page_number,
+                corner: request.corner,
+            };
+            working = crate::internal::form_field_copy::copy(&working, source, placement)
+                .map_err(|e| Error::InvalidPdf(e.to_string()))?;
+        }
+
+        // A SAVE THAT FOLLOWS A REMOVAL ENDS IN A REWRITE BY
+        // REACHABILITY, once, after every append above.
+        //
+        // Everything above appends, and an append keeps the superseded
+        // bytes behind the new cross-reference table: a deleted
+        // annotation, page, embedded file or form field would still be
+        // in the file.
+        // A rewrite that merely copied the table would not help either:
+        // a dereferenced object stays in-use in the table, which is how
+        // the canonical's own rewrite still carries a deleted
+        // annotation. So compaction keeps only what the trailer reaches.
+        //
+        // Additions do NOT trigger it, deliberately: an append keeps a
+        // signature valid and a rewrite does not, so only an operation
+        // that can remove pays that price. And a SIGNED document is
+        // refused here rather than silently invalidated — the
+        // canonical invalidates on any save; this names the field.
+        if self.removal_happened() {
+            // What the removals took away, so every remaining reference
+            // to it can be severed first — a deleted page otherwise
+            // survives through any bookmark or link that still targets
+            // it, measured.
+            let removed: std::collections::HashSet<u32> =
+                self.pages.removed_ids().into_iter().collect();
+            working = crate::internal::document_compact::compact_severing(&working, &removed)
+                .map_err(|e| Error::InvalidPdf(format!("cannot complete the removal: {e}")))?;
+        }
+
         Ok(working)
+    }
+
+    /// Whether any operation since load REMOVED file content — the
+    /// condition for ending the save in a compaction.
+    fn removal_happened(&self) -> bool {
+        !self.edits.borrow().redactions.is_empty()
+            || self.removal_noted.get()
+            || self.pages.has_removed()
+            || self.pages.iter().any(|p| p.annotations.has_removed())
+            || self.pages.iter().any(|p| p.resources.images().has_removed())
+            || self.embedded_files.has_removed()
+            || self.form.has_removed()
+            || self.info.has_removed()
+            || self.outlines.has_removed()
+            || self.named_destinations.has_removed()
+            || self.metadata.has_removed()
+            || self.page_labels.has_removed()
     }
 
     /// Render each page's added drawing paragraphs into the shared
@@ -1246,7 +1550,8 @@ impl Document {
                         leaf_id: page.leaf_ref(),
                         content: rendered.content,
                         fonts: rendered.fonts,
-                    });
+                                    stamp: None,
+            });
                 }
                 // A broken table's overflow flows onto whole new pages.
                 for cont in rendered.continuations {
@@ -1311,7 +1616,8 @@ impl Document {
                             leaf_id: page.leaf_ref(),
                             content,
                             fonts: Vec::new(),
-                        });
+                                        stamp: None,
+            });
                     }
                     continue;
                 }
@@ -1337,7 +1643,8 @@ impl Document {
                         leaf_id: page.leaf_ref(),
                         content,
                         fonts: vec![font],
-                    });
+                                    stamp: None,
+            });
                 }
             }
             page.artifacts.clear_dirty();
@@ -1372,10 +1679,16 @@ impl Document {
         if requests.is_empty() {
             return Ok(working);
         }
-        match crate::internal::redaction_io::apply(&working, &requests) {
-            Some(updated) => Ok(updated),
-            None => Ok(working),
-        }
+        let updated = match crate::internal::redaction_io::apply(&working, &requests) {
+            Some(updated) => updated,
+            None => return Ok(working),
+        };
+
+        // The rewrite that makes this a real removal happens ONCE, at
+        // the end of the save, by reachability — see
+        // `removal_happened`. Not here by copying the cross-reference
+        // table: that would carry every dereferenced object over.
+        Ok(updated)
     }
 
     fn append_content_edits(&self, working: Vec<u8>) -> Result<Vec<u8>, Error> {
@@ -1411,13 +1724,28 @@ impl Document {
         let mut order: Vec<u32> = Vec::new();
         let mut by_page: BTreeMap<u32, (Vec<u8>, Vec<crate::public::page_edits::EditFont>)> =
             BTreeMap::new();
+        // A STAMP does not join the page's appended chunk: it becomes a
+        // Form XObject of its own so that it can be found, hidden,
+        // moved or deleted afterwards by its id. Its fonts still go
+        // into the page's list, so `emit_fonts` makes each one once and
+        // the form references the same objects.
+        let mut stamps_by_page: BTreeMap<
+            u32,
+            Vec<(crate::public::page_edits::StampPlacement, Vec<u8>)>,
+        > = BTreeMap::new();
         for e in edits.content.iter() {
             let leaf_id = e.leaf_id.get();
             let slot = by_page.entry(leaf_id).or_insert_with(|| {
                 order.push(leaf_id);
                 (Vec::new(), Vec::new())
             });
-            slot.0.extend_from_slice(&e.content);
+            match e.stamp {
+                Some(placement) => stamps_by_page
+                    .entry(leaf_id)
+                    .or_default()
+                    .push((placement, e.content.clone())),
+                None => slot.0.extend_from_slice(&e.content),
+            }
             for f in &e.fonts {
                 match slot.1.iter_mut().find(|x| x.resource_name == f.resource_name) {
                     Some(existing) => {
@@ -1447,20 +1775,74 @@ impl Document {
                 _ => continue,
             };
 
-            // New content-stream object.
+            // Font objects FIRST, because a stamp's form references
+            // them: an embedded /TrueType (with /FontDescriptor +
+            // /FontFile2) when the font carries an embeddable program,
+            // otherwise a base /Type1 dict.
+            let font_refs = emit_fonts(&mut next_id, &mut dirty, fonts);
+
+            // Each stamp becomes a Form XObject carrying /StampId,
+            // drawn inside an `/Artifact … BDC … EMC` block appended to
+            // the page's content. The block's `cm` is a pure
+            // translation, which is what a later move rewrites.
+            let mut content = content.clone();
+            let mut stamp_forms: Vec<(Vec<u8>, u32)> = Vec::new();
+            if let Some(stamps) = stamps_by_page.get(leaf_id) {
+                let bbox = media_box_of(&page_dict).unwrap_or([0.0, 0.0, 612.0, 792.0]);
+                for (ordinal, (placement, body)) in stamps.iter().enumerate() {
+                    let form_id = next_id;
+                    next_id += 1;
+                    let name = format!("Fm{ordinal}");
+                    let mut form_dict: Vec<(Vec<u8>, Value)> = vec![
+                        (b"Type".to_vec(), Value::Name(b"XObject".to_vec())),
+                        (b"Subtype".to_vec(), Value::Name(b"Form".to_vec())),
+                        (b"FormType".to_vec(), Value::Integer(1)),
+                        (b"StampId".to_vec(), Value::Integer(i64::from(placement.id))),
+                        (b"Name".to_vec(), Value::Name(name.as_bytes().to_vec())),
+                        (
+                            b"BBox".to_vec(),
+                            Value::Array(
+                                bbox.iter().map(|v| Value::Real(*v)).collect::<Vec<_>>(),
+                            ),
+                        ),
+                    ];
+                    if !font_refs.is_empty() {
+                        // `emit_fonts` already hands back the reference
+                        // values, so the form shares the page's font
+                        // objects rather than emitting its own.
+                        let fonts_dict: Vec<(Vec<u8>, Value)> = font_refs.clone();
+                        form_dict.push((
+                            b"Resources".to_vec(),
+                            Value::Dict(vec![(b"Font".to_vec(), Value::Dict(fonts_dict))]),
+                        ));
+                    }
+                    dirty.push(DirtyObject {
+                        id: form_id,
+                        generation: 0,
+                        value: Value::Stream { dict: form_dict, body: body.clone() },
+                    });
+                    content.extend_from_slice(
+                        format!(
+                            "\n/Artifact <<>> BDC q 1 0 0 1 {} {} cm /{name} Do Q EMC",
+                            crate::internal::page_transform::number(placement.x),
+                            crate::internal::page_transform::number(placement.y),
+                        )
+                        .as_bytes(),
+                    );
+                    stamp_forms.push((name.into_bytes(), form_id));
+                }
+            }
+
+            // New content-stream object, after the blocks are appended.
             let content_id = next_id;
             next_id += 1;
             dirty.push(DirtyObject {
                 id: content_id,
                 generation: 0,
-                value: Value::Stream { dict: Vec::new(), body: content.clone() },
+                value: Value::Stream { dict: Vec::new(), body: content },
             });
 
-            // Font objects: an embedded /TrueType (with /FontDescriptor
-            // + /FontFile2) when the font carries an embeddable program,
-            // otherwise a base /Type1 dict.
-            let font_refs = emit_fonts(&mut next_id, &mut dirty, fonts);
-
+            add_xobjects_to_resources(&mut page_dict, &stamp_forms);
             append_content_ref(&mut page_dict, content_id);
             add_fonts_to_resources(
                 &mut page_dict,
@@ -2270,7 +2652,7 @@ fn build_page_collection(
                     );
                 }
                 annotations.add_loaded(Box::new(
-                    crate::public::annotation::LoadedAnnotation::from_parsed(ty, rect, a),
+                    crate::public::annotation::LoadedAnnotation::from_parsed(ty, rect, a, idx as i32 + 1),
                 ));
             }
 
@@ -2372,10 +2754,10 @@ fn load_info(input: &[u8], info: &mut DocumentInfo) -> Result<(u32, u16), Error>
 
     let (gen, offset) = match entry {
         Entry::InUse { gen, offset, .. } => (*gen, *offset),
-        // Compressed /Info dicts are out of v1 scope — the
-        // dict body lives inside an object stream which needs
-        // a separate decoder. Return id=0 so save() rejects a
-        // dirty mutation with NoInfoForUpdate.
+        // An /Info dictionary stored inside an object stream is
+        // not read: its entries load empty, and id 0 means a
+        // change to the document's information is saved into a
+        // new /Info dictionary, as for a document without one.
         Entry::Compressed { .. } => return Ok((0, 0)),
     };
 
@@ -2514,37 +2896,7 @@ fn dict_has_flate_filter(dict: &[(Vec<u8>, Value)]) -> bool {
 // ============================================================
 
 fn decode_text_string(bytes: &[u8]) -> String {
-    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-        return Encoding::Utf16Be.get_string(&bytes[2..]);
-    }
-    if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
-        return String::from_utf8_lossy(&bytes[3..]).into_owned();
-    }
-    decode_pdf_doc_encoding(bytes)
-}
-
-fn decode_pdf_doc_encoding(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for &b in bytes {
-        let glyph = encoding_tables::byte_to_glyph_name(PdfEnc::PdfDoc, b);
-        if glyph.is_empty() {
-            // Unmapped slot — Latin-1 byte-as-codepoint fallback
-            // (matches the C# / cpp peer convention).
-            out.push(b as char);
-            continue;
-        }
-        let cps = agl::lookup(glyph);
-        if cps.is_empty() {
-            out.push(b as char);
-            continue;
-        }
-        for cp in cps {
-            if let Some(c) = char::from_u32(cp) {
-                out.push(c);
-            }
-        }
-    }
-    out
+    crate::internal::text_string::decode(bytes)
 }
 
 fn encode_text_string_utf16be(text: &str) -> Vec<u8> {
@@ -2569,4 +2921,54 @@ fn build_info_dict(info: &DocumentInfo) -> Value {
         entries.push((k.as_bytes().to_vec(), Value::String(encode_text_string_utf16be(v))));
     }
     Value::Dict(entries)
+}
+
+/// A page's `/MediaBox` as four numbers, when it carries one directly.
+///
+/// A stamp's Form XObject needs a `/BBox`, and the page box is what the
+/// reference implementation uses — measured, its form carried
+/// `/BBox [0 0 300 200]` on a 300 by 200 page. An inherited box is not
+/// chased here: a page this crate wrote has its own, and the fallback
+/// is a generous one rather than a wrong one.
+fn media_box_of(page_dict: &[(Vec<u8>, crate::internal::objects::Value)]) -> Option<[f64; 4]> {
+    use crate::internal::objects::Value;
+    let value = page_dict.iter().find(|(k, _)| k.as_slice() == b"MediaBox").map(|(_, v)| v)?;
+    let Value::Array(items) = value else { return None };
+    let numbers: Vec<f64> = items
+        .iter()
+        .filter_map(|it| match it {
+            Value::Integer(n) => Some(*n as f64),
+            Value::Real(r) => Some(*r),
+            _ => None,
+        })
+        .collect();
+    (numbers.len() >= 4).then(|| [numbers[0], numbers[1], numbers[2], numbers[3]])
+}
+
+/// Register stamp forms in a page's `/Resources /XObject`, keeping
+/// whatever was there.
+fn add_xobjects_to_resources(
+    page_dict: &mut Vec<(Vec<u8>, crate::internal::objects::Value)>,
+    forms: &[(Vec<u8>, u32)],
+) {
+    use crate::internal::objects::Value;
+    if forms.is_empty() {
+        return;
+    }
+    let mut resources = match page_dict.iter().find(|(k, _)| k.as_slice() == b"Resources") {
+        Some((_, Value::Dict(entries))) => entries.clone(),
+        _ => Vec::new(),
+    };
+    let mut xobjects = match resources.iter().find(|(k, _)| k.as_slice() == b"XObject") {
+        Some((_, Value::Dict(entries))) => entries.clone(),
+        _ => Vec::new(),
+    };
+    for (name, id) in forms {
+        xobjects.retain(|(k, _)| k != name);
+        xobjects.push((name.clone(), Value::Ref { id: *id, gen: 0 }));
+    }
+    resources.retain(|(k, _)| k.as_slice() != b"XObject");
+    resources.push((b"XObject".to_vec(), Value::Dict(xobjects)));
+    page_dict.retain(|(k, _)| k.as_slice() != b"Resources");
+    page_dict.push((b"Resources".to_vec(), Value::Dict(resources)));
 }

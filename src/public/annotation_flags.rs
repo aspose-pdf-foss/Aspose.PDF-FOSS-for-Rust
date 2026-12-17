@@ -30,3 +30,14 @@ pub enum AnnotationFlags {
     /// Forbid changing the annotation's contents, its other properties staying editable.
     LockedContents = 512,
 }
+
+impl AnnotationFlags {
+    /// The flag a `/F` value holds when it holds exactly one — `None`
+    /// for a combination, which this type cannot represent.
+    pub(crate) fn from_single(bits: i64) -> Option<Self> {
+        use AnnotationFlags::*;
+        [Default, Invisible, Hidden, Print, NoZoom, NoRotate, NoView, ReadOnly, Locked, ToggleNoView, LockedContents]
+            .into_iter()
+            .find(|f| *f as i64 == bits)
+    }
+}

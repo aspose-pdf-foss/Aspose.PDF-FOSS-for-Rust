@@ -18,10 +18,10 @@
 //!
 //! - [`fit_into_rectangle`](Field::fit_into_rectangle),
 //!   [`max_font_size`](Field::max_font_size) and
-//!   [`min_font_size`](Field::min_font_size) steer the auto-sized
-//!   appearance stream a viewer builds. This crate writes
-//!   `/NeedAppearances true` and lets the viewer build it, so the three
-//!   bounds have nothing to be written into.
+//!   [`min_font_size`](Field::min_font_size) steer an auto-sized
+//!   appearance. The appearance this crate builds for a changed text
+//!   field fits the font to the box without them, and no dictionary
+//!   entry holds them.
 //! - [`tab_order`](Field::tab_order) is a page-level ordering (the page
 //!   `/Tabs` entry plus the order of `/Annots`), not a field entry.
 //! - [`annotation_index`](Field::annotation_index) and
@@ -52,6 +52,10 @@ pub(crate) struct FieldBase {
     pub(crate) min_font_size: f64,
     pub(crate) tab_order: i32,
     pub(crate) kids: Vec<WidgetAnnotation>,
+    /// The full name of the field this one is a kid of — empty for a
+    /// root. The full name is this, a period, and the partial name
+    /// (§12.7.3.2), recomputed whenever the partial name changes.
+    pub(crate) parent_name: String,
 }
 
 impl FieldBase {
@@ -68,6 +72,7 @@ impl FieldBase {
             min_font_size: 0.0,
             tab_order: 0,
             kids: Vec::new(),
+            parent_name: String::new(),
         }
     }
 }
@@ -125,6 +130,66 @@ pub(crate) mod sealed {
         /// family understands the request. The default understands
         /// none, so a family that overrides nothing declines
         /// everything.
+        /// Entries of the field's dictionary that this model does not
+        /// name, carried VERBATIM so a rewrite does not drop them.
+        ///
+        /// Empty for a field the caller built — it has no dictionary
+        /// behind it yet. A field LOADED from a document returns what
+        /// the parser kept, which is how `/Opt` and `/MK` survive the
+        /// whole-form rewrite that any form change triggers.
+        fn carried_entries(&self) -> crate::internal::acroform_io::Entries {
+            Vec::new()
+        }
+
+        /// Drop entries that were carried verbatim from the document, so
+        /// a removal through the model is not undone by the carry.
+        ///
+        /// A field built by the caller carries nothing, so this is a
+        /// no-op for it.
+        fn drop_carried(&mut self, _keys: &[&[u8]]) {}
+
+        /// The object number of a FAMILY read from the document — a
+        /// field with `/Kids` — which the rewrite keeps. `None` for
+        /// every other field.
+        fn family_id(&self) -> std::option::Option<u32> {
+            None
+        }
+
+        /// The object number of a field read from the document — a child
+        /// field, or a merged root — which the rewrite keeps.
+        fn node_id(&self) -> std::option::Option<u32> {
+            None
+        }
+        /// The value the field had when it was read from the document.
+        /// `None` for a field the caller created.
+        fn loaded_value(&self) -> std::option::Option<&str> {
+            None
+        }
+
+        /// A family's child fields, in `/Kids` order.
+        fn child_fields(&self) -> Vec<&dyn super::Field> {
+            Vec::new()
+        }
+
+        /// The options of a radio group the caller built, each as the
+        /// name of its ON state, its widget's rectangle and its 1-based
+        /// page — written as one widget per option (`acroform_io` trap
+        /// 13). Empty for every other field.
+        fn option_widgets(&self) -> Vec<(String, crate::public::rectangle::Rectangle, i32)> {
+            Vec::new()
+        }
+
+        /// A family's child fields, mutably.
+        fn child_fields_mut(&mut self) -> Vec<&mut dyn super::Field> {
+            Vec::new()
+        }
+
+        /// Remove the descendant field with this FULL name, answering
+        /// whether there was one.
+        fn remove_child(&mut self, _full_name: &str) -> bool {
+            false
+        }
+
         fn configure(&mut self, _request: FieldConfig<'_>) -> bool {
             false
         }
@@ -213,8 +278,12 @@ pub trait Field: Annotation + HasWidgetBase + sealed::HasFieldBase {
     fn partial_name(&self) -> &str {
         &self.field().partial_name
     }
-    /// Set the field's partial name.
+    /// Set the field's partial name — and so its full name, which is
+    /// its parent's full name and this, or this alone for a root field.
     fn set_partial_name(&mut self, value: String) {
+        let parent = &self.field().parent_name;
+        let full = if parent.is_empty() { value.clone() } else { format!("{parent}.{value}") };
+        self.base_mut().full_name = full;
         self.field_mut().partial_name = value;
     }
 
@@ -363,6 +432,12 @@ pub(crate) struct LoadedField {
     /// loaded field is not one of those types, so the bits are kept
     /// verbatim and written back rather than silently cleared.
     other_flags: i64,
+    carried: crate::internal::acroform_io::Entries,
+    family_id: std::option::Option<u32>,
+    node_id: std::option::Option<u32>,
+    children: Vec<LoadedField>,
+    /// The value as read, against which a changed one is told apart.
+    loaded_value: String,
 }
 
 impl LoadedField {
@@ -376,23 +451,89 @@ impl LoadedField {
     ) -> Self {
         let mut base = crate::public::annotation::AnnotationBase::new(rect);
         base.page_index = data.page_number;
+        base.full_name = data.full_name.clone();
         let mut widget = crate::public::widget_annotation::WidgetBase::new();
         widget.read_only = data.read_only;
         widget.required = data.required;
         widget.exportable = data.exportable;
         let mut field = FieldBase::new();
+        // The parent's full name is what precedes this one's partial
+        // name and its period.
+        field.parent_name = data
+            .full_name
+            .strip_suffix(data.partial_name.as_str())
+            .and_then(|p| p.strip_suffix('.'))
+            .unwrap_or_default()
+            .to_string();
         field.partial_name = data.partial_name;
         field.alternate_name = data.alternate_name;
         field.mapping_name = data.mapping_name;
-        field.value = data.value;
+        field.value = data.value.clone();
+        // A family's widgets are its kids (`acroform_io` trap 3).
+        field.kids = data
+            .widgets
+            .iter()
+            .map(|(r, page)| {
+                crate::public::widget_annotation::WidgetAnnotation::loaded(
+                    crate::public::rectangle::Rectangle::new(r[0], r[1], r[2], r[3], false),
+                    *page,
+                )
+            })
+            .collect();
         Self {
             base,
             widget,
             field,
             ft: ft_literal(&data.ft),
             other_flags: data.other_flags,
+            carried: data.carried,
+            family_id: data.family_id,
+            node_id: data.node_id,
+            loaded_value: data.value.clone(),
+            children: data
+                .children
+                .into_iter()
+                .map(|c| {
+                    let r = crate::public::rectangle::Rectangle::new(c.rect[0], c.rect[1], c.rect[2], c.rect[3], false);
+                    LoadedField::from_parsed(c, r)
+                })
+                .collect(),
         }
     }
+}
+
+/// Add or remove an option on a loaded choice field's `/Opt`
+/// (§12.7.4.4, Table 231), as the canonical form editor was measured to:
+/// an added item is a plain string, even among pairs; a removed one
+/// matches a string, or EITHER element of an `[export display]` pair.
+/// An `/Opt` held by reference is not reachable from here, and declines.
+fn configure_options(carried: &mut crate::internal::acroform_io::Entries, request: FieldConfig<'_>) -> bool {
+    use crate::internal::objects::Value;
+    let options = match carried.iter().find(|(k, _)| k.as_slice() == b"Opt").map(|(_, v)| v) {
+        Some(Value::Array(items)) => items.clone(),
+        None => Vec::new(),
+        Some(_) => return false,
+    };
+    let options = match request {
+        FieldConfig::AddOption(item) => {
+            let mut options = options;
+            options.push(Value::String(crate::internal::text_string::encode(item)));
+            options
+        }
+        FieldConfig::RemoveOption(item) => {
+            let is = |v: &Value| matches!(v, Value::String(s) if crate::internal::text_string::decode(s) == item);
+            options
+                .into_iter()
+                .filter(|o| match o {
+                    Value::Array(pair) => !pair.iter().any(is),
+                    other => !is(other),
+                })
+                .collect()
+        }
+        _ => return false,
+    };
+    crate::internal::acroform_io::set_entry(carried, b"Opt", Value::Array(options));
+    true
 }
 
 /// Map a parsed `/FT` to one of the known `'static` names (defaults to
@@ -435,13 +576,91 @@ impl sealed::HasFieldBase for LoadedField {
     fn pdf_field_flags(&self) -> i64 {
         self.other_flags
     }
+    fn carried_entries(&self) -> crate::internal::acroform_io::Entries {
+        self.carried.clone()
+    }
+    fn drop_carried(&mut self, keys: &[&[u8]]) {
+        self.carried.retain(|(k, _)| !keys.contains(&k.as_slice()));
+    }
+    fn family_id(&self) -> std::option::Option<u32> {
+        self.family_id
+    }
+    /// A loaded TEXT field takes the text configurations, written into
+    /// the entries it carries: `/MaxLen`, and the Multiline and Comb bits
+    /// of `/Ff` (§12.7.4.3, Table 228). A loaded CHOICE field takes the
+    /// option edits, on its `/Opt` (`acroform_io` trap 9). Other requests
+    /// are declined.
+    fn configure(&mut self, request: FieldConfig<'_>) -> bool {
+        if self.ft == b"Ch" {
+            return configure_options(&mut self.carried, request);
+        }
+        if self.ft != b"Tx" {
+            return false;
+        }
+        let max_len = |carried: &mut crate::internal::acroform_io::Entries, n: i32| {
+            crate::internal::acroform_io::set_entry(
+                carried,
+                b"MaxLen",
+                crate::internal::objects::Value::Integer(n as i64),
+            );
+        };
+        match request {
+            FieldConfig::MaxLen(limit) => max_len(&mut self.carried, limit),
+            // The cell count IS the limit (§12.7.4.3).
+            FieldConfig::Comb(cells) => {
+                max_len(&mut self.carried, cells);
+                if cells > 0 {
+                    self.other_flags |= 1 << 24;
+                }
+            }
+            FieldConfig::Multiline => self.other_flags |= 1 << 12,
+            _ => return false,
+        }
+        true
+    }
+    fn node_id(&self) -> std::option::Option<u32> {
+        self.node_id
+    }
+    fn loaded_value(&self) -> std::option::Option<&str> {
+        Some(&self.loaded_value)
+    }
+    fn child_fields(&self) -> Vec<&dyn Field> {
+        self.children.iter().map(|c| c as &dyn Field).collect()
+    }
+    fn child_fields_mut(&mut self) -> Vec<&mut dyn Field> {
+        self.children.iter_mut().map(|c| c as &mut dyn Field).collect()
+    }
+    fn remove_child(&mut self, full_name: &str) -> bool {
+        let before = self.children.len();
+        self.children.retain(|c| c.base.full_name != full_name);
+        before != self.children.len() || self.children.iter_mut().any(|c| c.remove_child(full_name))
+    }
 }
 impl Annotation for LoadedField {
     fn annotation_type(&self) -> crate::public::annotation_type::AnnotationType {
         crate::public::annotation_type::AnnotationType::Widget
     }
 }
-impl Field for LoadedField {}
+impl Field for LoadedField {
+    /// As for every field — and a family's children take the new name
+    /// into theirs: renaming "Name" to "Person" makes "Name.First"
+    /// "Person.First".
+    fn set_partial_name(&mut self, value: String) {
+        let full = if self.field.parent_name.is_empty() {
+            value.clone()
+        } else {
+            format!("{}.{value}", self.field.parent_name)
+        };
+        self.base.full_name = full;
+        self.field.partial_name = value;
+        let parent = self.base.full_name.clone();
+        for child in &mut self.children {
+            child.field.parent_name = parent.clone();
+            let own = child.field.partial_name.clone();
+            child.set_partial_name(own);
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

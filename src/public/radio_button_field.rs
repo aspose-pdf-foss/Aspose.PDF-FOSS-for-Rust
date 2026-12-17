@@ -27,6 +27,9 @@ pub struct RadioButtonField {
     choice: ChoiceBase,
     style: BoxStyle,
     no_toggle_to_off: bool,
+    /// Each option's widget — the ON state's name, its rectangle and
+    /// its 1-based page — for a group built here.
+    option_widgets: Vec<(String, Rectangle, i32)>,
 }
 
 impl RadioButtonField {
@@ -37,7 +40,10 @@ impl RadioButtonField {
             field: FieldBase::new(),
             choice: ChoiceBase::new(),
             style: BoxStyle::Circle,
-            no_toggle_to_off: false,
+            // A new group's answer cannot be clicked away: NoToggleToOff
+            // reads true, as the reference implementation's does.
+            no_toggle_to_off: true,
+            option_widgets: Vec::new(),
         }
     }
 
@@ -55,17 +61,26 @@ impl RadioButtonField {
         Self::build(base)
     }
 
-    /// Add a pre-built radio option to the group.
+    /// Add a pre-built radio option to the group: its name, and its
+    /// widget at the option's own rectangle and page.
     pub fn add(&mut self, option: RadioButtonOptionField) {
         let mut o = FormOption::new();
         o.set_value(option.option_name().to_string());
         o.set_name(option.option_name().to_string());
         self.choice.options.add(o);
+        self.option_widgets.push((option.option_name().to_string(), option.rect(), option.page_index()));
     }
 
-    /// Add an option by export value with a widget rectangle.
-    pub fn add_option_at(&mut self, export_value: String, _rect: Rectangle) {
-        self.add_option(export_value);
+    /// Add an option by export value with a widget rectangle on the
+    /// group's page.
+    ///
+    /// Each option becomes a widget of its own when the document is
+    /// saved: the group is written as a field whose `/Kids` are these
+    /// widgets, each drawn as a circle with an `/Off` state and an ON
+    /// state named `export_value`.
+    pub fn add_option_at(&mut self, export_value: String, rect: Rectangle) {
+        self.add_option(export_value.clone());
+        self.option_widgets.push((export_value, rect, self.base.page_index));
     }
 
     /// The button style.
@@ -77,7 +92,9 @@ impl RadioButtonField {
         self.style = value;
     }
 
-    /// Whether the selected button cannot be toggled off.
+    /// Whether the selected button cannot be toggled off. True on a
+    /// new group, which is then written with `/Ff 49152`; set it false
+    /// for a group whose answer can be cleared (`/Ff 32768`).
     pub fn no_toggle_to_off(&self) -> bool {
         self.no_toggle_to_off
     }
@@ -123,6 +140,9 @@ impl HasFieldBase for RadioButtonField {
             f |= 1 << 14;
         }
         f
+    }
+    fn option_widgets(&self) -> Vec<(String, Rectangle, i32)> {
+        self.option_widgets.clone()
     }
     fn pdf_field_entries(
         &self,

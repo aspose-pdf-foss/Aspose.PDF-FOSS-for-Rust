@@ -1,0 +1,4 @@
+# canonical: refuses — AppleCommonCryptoCryptographicException: Unknown format in import.
+# T9: not a PFX at all
+password|pass123
+expect|refused|malformed

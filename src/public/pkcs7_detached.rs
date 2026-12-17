@@ -3,30 +3,39 @@
 //!
 //! Extends [`Signature`] (Rust models
 //! the inheritance by embedding a base `Signature` + [`Deref`] so the
-//! inherited metadata accessors apply). Carries the PFX certificate path +
-//! password the signing pipeline pairs with the bundled test signer. The
+//! inherited metadata accessors apply). The kind and the PFX live in that
+//! base, where the signing call reads them: it is handed a `&Signature`,
+//! which no longer knows it was a `PKCS7Detached`. Signs as `adbe.pkcs7.detached`. The
 //! `Stream` / `DigestHashAlgorithm` constructors are dropped.
 
+use crate::internal::document_sign::SignatureKind;
 use crate::public::signature::Signature;
 use std::ops::{Deref, DerefMut};
 
 /// A detached PKCS#7 (adbe.pkcs7.detached) signature configuration.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PKCS7Detached {
     base: Signature,
-    pfx_path: String,
-    password: String,
+}
+
+impl Default for PKCS7Detached {
+    fn default() -> Self {
+        Self { base: Signature::of_kind(SignatureKind::Pkcs7Detached, None) }
+    }
 }
 
 impl PKCS7Detached {
-    /// Construct an empty signature.
+    /// Construct a signature with no certificate. Signing with it is
+    /// refused, as on the canonical: the save fails and writes nothing.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Construct from a PFX certificate file path and its password.
+    /// Construct from a PFX certificate file path and its password. The
+    /// file is read here; a problem with it is reported when signing.
     pub fn with_certificate(pfx_path: impl Into<String>, password: impl Into<String>) -> Self {
-        Self { base: Signature::new(), pfx_path: pfx_path.into(), password: password.into() }
+        let (path, password) = (pfx_path.into(), password.into());
+        Self { base: Signature::of_kind(SignatureKind::Pkcs7Detached, Some((&path, &password))) }
     }
 
 }

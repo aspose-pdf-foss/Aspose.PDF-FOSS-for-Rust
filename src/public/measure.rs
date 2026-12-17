@@ -162,7 +162,7 @@ pub(crate) fn measure_entries(
     let mut out: Vec<(&'static str, Entry)> = Vec::new();
 
     if !measure.scale_ratio.is_empty() {
-        out.push(("R", Entry::Text(measure.scale_ratio.clone())));
+        out.push(("R", Entry::TextString(measure.scale_ratio.clone())));
     }
     // Table 261 names one format array per axis: x and y change, then
     // distance, area, angle and slope.
@@ -233,7 +233,7 @@ fn number_format_dict(
     let style = format.fraction_displayment();
     let mut dict = vec![
         ("Type", Entry::Name("NumberFormat".to_string())),
-        ("U", Entry::Text(format.unit_label().to_string())),
+        ("U", Entry::TextString(format.unit_label().to_string())),
         ("C", Entry::Real(format.convresion_factor())),
         (
             "F",
@@ -275,7 +275,7 @@ fn number_format_dict(
         ("SS", format.after_text()),
     ] {
         if !text.is_empty() {
-            dict.push((key, Entry::Text(text.to_string())));
+            dict.push((key, Entry::TextString(text.to_string())));
         }
     }
     Some(Entry::Dict(dict))

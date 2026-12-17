@@ -1,0 +1,11 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="escaping.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a1" rect="10,10,20,20" title="A&amp;B &lt;tag&gt; &quot;q&quot; 'ap'&#xA;second	line" creationdate="D:20261116100000+01'00'" subject="subj &amp; &lt;sub&gt;">
+      <contents>lt&lt; gt&gt; amp&amp; quot" apos' 
+ newline 	 tab Кириллица 漢字 😀</contents>
+    </square>
+  </annots>
+</xfdf>

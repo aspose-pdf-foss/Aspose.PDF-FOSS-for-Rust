@@ -13,9 +13,10 @@
 //! `FormattedText`- and `Stream`-shaped stamping overloads (those types
 //! are not in the catalog), and `AddStamp(Stamp)`.
 //!
-//! Behaviour note: the stamping methods draw Helvetica text into each
-//! bound page's content stream immediately (via the page text-render
-//! path); `Save` then persists those edits. Page numbers are formatted
+//! Behaviour note: the stamping methods add each stamp to every bound
+//! page immediately, as a Form XObject the page draws, carrying the
+//! [`stamp_id`](PdfFileStamp::stamp_id) in force as `/StampId`; `Save`
+//! then persists those edits. Page numbers are formatted
 //! per page — the `#` in the format string is replaced with the page's
 //! number, written in the
 //! [`numbering_style`](PdfFileStamp::numbering_style) (§12.4.2), and
@@ -29,9 +30,7 @@
 //! the whole file; saving here appends an incremental update.
 //! [`keep_security`](PdfFileStamp::keep_security) asks for the source's
 //! encryption to carry into the output, which that same rewrite would
-//! have to re-encrypt. [`stamp_id`](PdfFileStamp::stamp_id) identifies
-//! a stamp so it can be found again; a stamp drawn into a content
-//! stream is just marks on the page, with no object to carry an id.
+//! have to re-encrypt.
 //!
 //! [`input_file`](PdfFileStamp::input_file) and
 //! [`output_file`](PdfFileStamp::output_file) are a second channel for
@@ -269,10 +268,17 @@ impl PdfFileStamp {
                 if text.is_empty() {
                     continue;
                 }
+                // The fragment is rendered at the ORIGIN and the
+                // position travels in the placement, so the stamp's
+                // block carries it in a `cm` a later move can rewrite.
                 let mut frag = TextFragment::with_text(text);
-                frag.set_position(Position::new(x, y));
+                frag.set_position(Position::new(0.0, 0.0));
                 frag.text_state_mut().set_font_size(STAMP_FONT_SIZE);
-                TextBuilder::new(&page).append_text_rotated(&frag, rotation);
+                TextBuilder::new(&page).append_stamp(
+                    &frag,
+                    rotation,
+                    crate::public::page_edits::StampPlacement { id: self.stamp_id, x, y },
+                );
             }
         }
     }
@@ -371,7 +377,10 @@ impl PdfFileStamp {
         self.numbering_style = value;
     }
 
-    /// The stamp identifier.
+    /// The identifier the next stamp carries, as `/StampId` on its Form
+    /// XObject — what [`PdfContentEditor`](crate::PdfContentEditor)'s
+    /// `*_stamp_by_id` members find it by. Set it before each `add_*`
+    /// call whose stamps should be told apart.
     pub fn stamp_id(&self) -> i32 {
         self.stamp_id
     }

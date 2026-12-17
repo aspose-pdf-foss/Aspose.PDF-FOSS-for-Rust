@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<x:xfdf xmlns:x="http://ns.adobe.com/xfdf/">
+ <x:annots>
+  <x:square page="0" color="#FF0000" date="D:20261124103000+01'00'" flags="print" name="prefixed" rect="10,10,60,60" title="Auth">
+    <x:contents>body</x:contents>
+  </x:square>
+ </x:annots>
+</x:xfdf>

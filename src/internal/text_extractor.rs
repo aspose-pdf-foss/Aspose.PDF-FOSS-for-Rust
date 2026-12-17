@@ -33,6 +33,7 @@ use super::encoding_tables;
 use super::flate;
 use super::objects::{self, IndirectObject, Value};
 use super::to_unicode;
+use super::trailer;
 use super::xref::{self, Entry};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,7 +196,14 @@ fn build_context<'a>(
     allow_encrypted: bool,
 ) -> Result<ExtractContext<'a>, Error> {
     let by_ref = build_dump(input)?;
-    let encrypted = detect_encryption(&by_ref);
+    // A document is encrypted when its TRAILER names /Encrypt (§7.6.1).
+    // A security-handler dictionary left elsewhere in the file — an
+    // unreferenced one a password change superseded — does not make it
+    // so. The dictionary-shape scan answers only when there is no
+    // trailer to ask.
+    let encrypted = trailer::parse(input)
+        .map(|t| t.encrypt_id != 0)
+        .unwrap_or_else(|_| detect_encryption(&by_ref));
     if encrypted && !allow_encrypted {
         return Err(Error::EncryptedRequiresKey);
     }
@@ -312,7 +320,48 @@ fn extract_page(
     let fonts = resolve_inherited_fonts(ctx, &page_dict)?;
     let content_bytes = assemble_contents(ctx, &page_dict)?;
     let ops = content_stream::parse(&content_bytes)?;
-    run_page_state_machine(ctx, &ops, fonts.as_ref())
+    let xobjects = resolve_inherited_xobjects(ctx, &page_dict)?;
+    run_page_state_machine(ctx, &ops, fonts.as_ref(), xobjects.as_ref(), 0)
+}
+
+/// A page's effective `/Resources /XObject`, resolved the same way its
+/// fonts are — §7.7.3.4 makes `/Resources` inheritable, so the walk up
+/// `/Parent` is the same.
+///
+/// Needed by the `Do` recursion of v1.1: a form is named in there, and
+/// without it a `Do` has nothing to look up.
+#[allow(clippy::type_complexity)]
+fn resolve_inherited_xobjects(
+    ctx: &ExtractContext<'_>,
+    page_dict: &[(Vec<u8>, Value)],
+) -> Result<Option<Vec<(Vec<u8>, Value)>>, Error> {
+    let mut current: Vec<(Vec<u8>, Value)> = page_dict.to_vec();
+    for _ in 0..64 {
+        if let Some(res_v) = lookup(&current, b"Resources") {
+            let (resolved, _) = resolve_with_owning_ref(ctx, res_v)?;
+            let resources = match resolved {
+                Value::Dict(entries) => entries,
+                _ => return Ok(None),
+            };
+            if let Some(x_v) = lookup(&resources, b"XObject") {
+                let (x_resolved, _) = resolve_with_owning_ref(ctx, x_v)?;
+                return Ok(match x_resolved {
+                    Value::Dict(entries) => Some(entries),
+                    _ => None,
+                });
+            }
+            return Ok(None);
+        }
+        let Some(parent_v) = lookup(&current, b"Parent") else {
+            break;
+        };
+        let (parent, _) = resolve_with_owning_ref(ctx, parent_v)?;
+        match parent {
+            Value::Dict(entries) => current = entries,
+            _ => break,
+        }
+    }
+    Ok(None)
 }
 
 #[allow(clippy::type_complexity)] // Option<PDF dict entries> is inherent here
@@ -446,10 +495,18 @@ struct TextState {
     differences: Vec<(u32, Vec<u8>)>,
 }
 
+/// How deep a `Do` chain may go before the reader stops. A form may
+/// name itself, directly or through another form, and a malformed file
+/// is a thing a reader meets rather than trusts.
+const MAX_FORM_DEPTH: usize = 12;
+
+#[allow(clippy::type_complexity)]
 fn run_page_state_machine(
     ctx: &ExtractContext<'_>,
     ops: &[content_stream::Operation],
     fonts: Option<&Vec<(Vec<u8>, Value)>>,
+    xobjects: Option<&Vec<(Vec<u8>, Value)>>,
+    depth: usize,
 ) -> Result<String, Error> {
     let mut state = TextState::default();
     let mut page = String::new();
@@ -459,6 +516,74 @@ fn run_page_state_machine(
         match op.op.as_str() {
             "BT" => {
                 block_emitted = false;
+            }
+            // v1.1: a `Do` naming a form XObject contributes the text
+            // that form draws. Any other /Subtype — an image above all
+            // — is a no-op.
+            "Do" => {
+                if depth >= MAX_FORM_DEPTH {
+                    continue;
+                }
+                let Some(content_stream::Value::Name(name)) = op.operands.first() else {
+                    continue;
+                };
+                let Some(dict) = xobjects else { continue };
+                let Some(entry) = lookup(dict, name) else { continue };
+                let (resolved, src_ref) = resolve_with_owning_ref(ctx, entry)?;
+                let (form_dict, body) = match resolved {
+                    Value::Stream { dict, body } => (dict, body),
+                    _ => continue,
+                };
+                match lookup(&form_dict, b"Subtype") {
+                    Some(Value::Name(sub)) if sub == b"Form" => {}
+                    _ => continue,
+                }
+                let bytes = decode_stream_payload(ctx, &form_dict, body, src_ref)?;
+                let inner_ops = content_stream::parse(&bytes)?;
+
+                // The form's own resources shadow the page's, falling
+                // back for a name it does not define (§8.10.1).
+                let form_resources = match lookup(&form_dict, b"Resources") {
+                    Some(v) => match resolve_with_owning_ref(ctx, v)? {
+                        (Value::Dict(entries), _) => Some(entries),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let (inner_fonts, inner_xobjects) = match &form_resources {
+                    Some(res) => {
+                        let f = match lookup(res, b"Font") {
+                            Some(v) => match resolve_with_owning_ref(ctx, v)? {
+                                (Value::Dict(entries), _) => Some(entries),
+                                _ => None,
+                            },
+                            None => None,
+                        };
+                        let x = match lookup(res, b"XObject") {
+                            Some(v) => match resolve_with_owning_ref(ctx, v)? {
+                                (Value::Dict(entries), _) => Some(entries),
+                                _ => None,
+                            },
+                            None => None,
+                        };
+                        (f, x)
+                    }
+                    None => (None, None),
+                };
+
+                // TEXT STATE DOES NOT LEAK OUT. `q`/`Q` around a `Do`
+                // is a convention, not a requirement, and the form may
+                // not balance its own state.
+                let saved = std::mem::take(&mut state);
+                let nested = run_page_state_machine(
+                    ctx,
+                    &inner_ops,
+                    inner_fonts.as_ref().or(fonts),
+                    inner_xobjects.as_ref().or(xobjects),
+                    depth + 1,
+                )?;
+                state = saved;
+                page.push_str(&nested);
             }
             "ET" => {
                 if block_emitted && !page.ends_with('\n') {
@@ -553,12 +678,33 @@ fn configure_font(
         return Ok(state);
     }
 
-    if let Some(enc_v) = lookup(&font_dict, b"Encoding") {
+    let (encoding, differences) = read_encoding(ctx, &font_dict)?;
+    state.encoding = encoding;
+    state.differences = differences;
+    Ok(state)
+}
+
+/// A font's `/Encoding`: the base table it names and its
+/// `/Differences`, per §9.6.6.
+///
+/// Shared with [`page_font_facts`] on purpose. The write side needs the
+/// same two things the read side does, and two readers of one
+/// dictionary drift — one would gain a `/BaseEncoding` fallback or an
+/// inherited-encoding rule the other lacks, and the result would be a
+/// replacement encoded against a table the extractor never used.
+#[allow(clippy::type_complexity)]
+fn read_encoding(
+    ctx: &ExtractContext<'_>,
+    font_dict: &[(Vec<u8>, Value)],
+) -> Result<(Option<encoding_tables::Encoding>, Vec<(u32, Vec<u8>)>), Error> {
+    let mut encoding = None;
+    let mut differences = Vec::new();
+    if let Some(enc_v) = lookup(font_dict, b"Encoding") {
         let (enc_resolved, _) = resolve_with_owning_ref(ctx, enc_v)?;
         match enc_resolved {
             Value::Name(name) => {
                 if let Ok(s) = std::str::from_utf8(&name) {
-                    state.encoding = encoding_tables::from_name(s);
+                    encoding = encoding_tables::from_name(s);
                 }
             }
             Value::Dict(enc_dict) => {
@@ -566,21 +712,118 @@ fn configure_font(
                     let (base_res, _) = resolve_with_owning_ref(ctx, base_v)?;
                     if let Value::Name(name) = base_res {
                         if let Ok(s) = std::str::from_utf8(&name) {
-                            state.encoding = encoding_tables::from_name(s);
+                            encoding = encoding_tables::from_name(s);
                         }
                     }
                 }
                 if let Some(diff_v) = lookup(&enc_dict, b"Differences") {
                     let (diff_res, _) = resolve_with_owning_ref(ctx, diff_v)?;
                     if let Value::Array(items) = diff_res {
-                        state.differences = parse_differences(&items)?;
+                        differences = parse_differences(&items)?;
                     }
                 }
             }
             _ => {}
         }
     }
-    Ok(state)
+    Ok((encoding, differences))
+}
+
+/// Everything a WRITER needs to know about one font resource on a page:
+/// how to decode its codes, how to encode back into them, and how wide
+/// each glyph is.
+///
+/// This is the seam `content_text_replace` needs. It exists here rather
+/// than in the caller because this module is the only place that
+/// resolves a page's inherited `/Resources /Font`, a font dictionary's
+/// `/Encoding` and `/Differences`, and its `/Widths` and `/FirstChar`
+/// together — and resolving them a second time elsewhere is how the two
+/// halves of a round trip come to disagree.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FontFacts {
+    /// The resource name as the content stream spells it, without `/`.
+    pub resource: Vec<u8>,
+    pub base_font: String,
+    pub first_char: i64,
+    pub widths: Vec<u16>,
+    pub encoding: Option<encoding_tables::Encoding>,
+    pub differences: Vec<(u32, Vec<u8>)>,
+    /// True when the font carries a `/ToUnicode` CMap. Such a font can
+    /// be DECODED but not encoded — a CMap maps codes to characters and
+    /// is not invertible in general — so a writer must refuse it rather
+    /// than guess a code.
+    pub to_unicode_only: bool,
+}
+
+/// The font resources on `page_number` (1-based), resolved.
+pub(crate) fn page_font_facts(
+    input: &[u8],
+    page_number: usize,
+) -> Result<Vec<FontFacts>, Error> {
+    let ctx = build_context(input, None, true)?;
+    let catalog_id = find_catalog(&ctx.by_ref)?;
+    let catalog = ctx.by_ref.get(&catalog_id).expect("catalog id from dump");
+    let catalog_dict = match &catalog.value {
+        Value::Dict(entries) => entries,
+        _ => return Err(Error::PagesNodeNotDict),
+    };
+    let pages_value = lookup(catalog_dict, b"Pages").ok_or(Error::CatalogMissingPages)?;
+    let mut page_refs: Vec<(u32, u16)> = Vec::new();
+    walk_pages_tree(&ctx, pages_value, &mut page_refs)?;
+
+    let Some(page_ref) = page_number.checked_sub(1).and_then(|i| page_refs.get(i)) else {
+        return Ok(Vec::new());
+    };
+    let page = ctx
+        .by_ref
+        .get(page_ref)
+        .ok_or(Error::UnresolvedRef { id: page_ref.0, gen: page_ref.1 })?;
+    let page_dict = match &page.value {
+        Value::Dict(entries) => entries.clone(),
+        _ => return Err(Error::PagesNodeNotDict),
+    };
+    let Some(fonts) = resolve_inherited_fonts(&ctx, &page_dict)? else {
+        return Ok(Vec::new());
+    };
+
+    let mut out = Vec::with_capacity(fonts.len());
+    for (name, value) in &fonts {
+        let (resolved, _) = resolve_with_owning_ref(&ctx, value)?;
+        let font_dict = match resolved {
+            Value::Dict(entries) => entries,
+            _ => continue,
+        };
+        let (encoding, differences) = read_encoding(&ctx, &font_dict)?;
+        let mut facts = FontFacts {
+            resource: name.clone(),
+            encoding,
+            differences,
+            to_unicode_only: lookup(&font_dict, b"ToUnicode").is_some(),
+            ..FontFacts::default()
+        };
+        if let Some(Value::Name(bf)) = lookup(&font_dict, b"BaseFont") {
+            facts.base_font = String::from_utf8_lossy(bf).into_owned();
+        }
+        if let Some(fc_v) = lookup(&font_dict, b"FirstChar") {
+            if let (Value::Integer(fc), _) = resolve_with_owning_ref(&ctx, fc_v)? {
+                facts.first_char = fc;
+            }
+        }
+        if let Some(w_v) = lookup(&font_dict, b"Widths") {
+            if let (Value::Array(items), _) = resolve_with_owning_ref(&ctx, w_v)? {
+                facts.widths = items
+                    .iter()
+                    .map(|it| match it {
+                        Value::Integer(n) => (*n).clamp(0, u16::MAX as i64) as u16,
+                        Value::Real(r) => r.round().clamp(0.0, u16::MAX as f64) as u16,
+                        _ => 0,
+                    })
+                    .collect();
+            }
+        }
+        out.push(facts);
+    }
+    Ok(out)
 }
 
 fn parse_differences(items: &[Value]) -> Result<Vec<(u32, Vec<u8>)>, Error> {
@@ -1223,6 +1466,148 @@ fn configure_pos_font(
 
 #[cfg(test)]
 mod tests {
+    /// v1.1: the text a form draws is the page's text too.
+    ///
+    /// These build a PDF by hand so the structure under test is exactly
+    /// what is written — a page whose content is a single `Do`, and a
+    /// form that draws the text.
+    mod form_xobjects {
+        fn pdf(page_content: &str, form_content: &str, form_extra: &str) -> Vec<u8> {
+            let objs: Vec<String> = vec![
+                "<< /Type /Catalog /Pages 2 0 R >>".into(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] \
+                  /Resources << /Font << /F1 6 0 R >> /XObject << /Fm0 5 0 R >> >> \
+                  /Contents 4 0 R >>"
+                    .into(),
+                format!("<< /Length {} >>\nstream\n{page_content}\nendstream", page_content.len()),
+                format!(
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 300 200] {form_extra} \
+                     /Length {} >>\nstream\n{form_content}\nendstream",
+                    form_content.len()
+                ),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                  /Encoding /WinAnsiEncoding >>"
+                    .into(),
+            ];
+            let mut out = b"%PDF-1.7\n".to_vec();
+            let mut offsets = Vec::new();
+            for (i, body) in objs.iter().enumerate() {
+                offsets.push(out.len());
+                out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+            }
+            let total = objs.len() + 1;
+            let xref = out.len();
+            out.extend_from_slice(format!("xref\n0 {total}\n0000000000 65535 f \n").as_bytes());
+            for off in &offsets {
+                out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+            }
+            out.extend_from_slice(
+                format!("trailer\n<< /Size {total} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                    .as_bytes(),
+            );
+            out
+        }
+
+        fn text_of(bytes: &[u8]) -> String {
+            super::super::parse(bytes).expect("extracts").join("")
+        }
+
+        #[test]
+        fn a_form_the_page_draws_contributes_its_text() {
+            let bytes = pdf(
+                "q 1 0 0 1 20 100 cm /Fm0 Do Q",
+                "BT /F1 12 Tf 0 0 Td (INSIDE) Tj ET",
+                "",
+            );
+            assert!(text_of(&bytes).contains("INSIDE"), "got {:?}", text_of(&bytes));
+        }
+
+        #[test]
+        fn the_pages_own_text_and_the_forms_both_appear() {
+            let bytes = pdf(
+                "BT /F1 12 Tf 10 10 Td (PAGE) Tj ET q 1 0 0 1 20 100 cm /Fm0 Do Q",
+                "BT /F1 12 Tf 0 0 Td (FORM) Tj ET",
+                "",
+            );
+            let got = text_of(&bytes);
+            assert!(got.contains("PAGE"), "got {got:?}");
+            assert!(got.contains("FORM"), "got {got:?}");
+        }
+
+        /// An /Image XObject draws no text and must be a no-op rather
+        /// than an error — a page full of photographs still extracts.
+        #[test]
+        fn a_do_naming_an_image_is_a_no_op() {
+            let bytes = pdf(
+                "BT /F1 12 Tf 10 10 Td (PAGE) Tj ET q /Fm0 Do Q",
+                "not a content stream at all",
+                "",
+            );
+            // The form object above declares /Subtype /Form, so swap it
+            // for an image by writing a second file.
+            let image = String::from_utf8_lossy(&bytes)
+                .replace("/Subtype /Form", "/Subtype /Image")
+                .into_bytes();
+            let got = text_of(&image);
+            assert!(got.contains("PAGE"), "the page's own text survives: {got:?}");
+            assert!(!got.contains("not a content stream"), "{got:?}");
+        }
+
+        /// A form that names ITSELF must not hang the reader. The text
+        /// gathered before the cap stands.
+        #[test]
+        fn a_self_referencing_form_stops_at_the_depth_cap() {
+            let bytes = pdf(
+                "q /Fm0 Do Q",
+                "BT /F1 12 Tf 0 0 Td (LOOP) Tj ET q /Fm0 Do Q",
+                "/Resources << /Font << /F1 6 0 R >> /XObject << /Fm0 5 0 R >> >>",
+            );
+            let got = text_of(&bytes);
+            assert!(got.contains("LOOP"), "the text before the cap stands: {got:?}");
+            // Exactly MAX_FORM_DEPTH nestings, not more and not a hang.
+            assert_eq!(
+                got.matches("LOOP").count(),
+                super::super::MAX_FORM_DEPTH,
+                "the cap bounds the recursion: {got:?}"
+            );
+        }
+
+        /// A form's own /Resources shadow the page's, and a name the
+        /// form does not define falls back to the page's.
+        #[test]
+        fn the_forms_resources_shadow_the_pages_and_fall_back() {
+            // The form declares no /Resources at all, so /F1 must
+            // resolve against the page's.
+            let inherited = pdf(
+                "q /Fm0 Do Q",
+                "BT /F1 12 Tf 0 0 Td (INHERITED) Tj ET",
+                "",
+            );
+            assert!(
+                text_of(&inherited).contains("INHERITED"),
+                "a form without /Resources inherits the page's: {:?}",
+                text_of(&inherited)
+            );
+        }
+
+        /// A `Tf` inside the form must not change what the page draws
+        /// afterwards: `q`/`Q` around a `Do` is a convention, not a
+        /// requirement, and the form may not balance its own state.
+        #[test]
+        fn the_forms_text_state_does_not_leak_back_to_the_page() {
+            let bytes = pdf(
+                "q /Fm0 Do Q BT /F1 12 Tf 10 10 Td (AFTER) Tj ET",
+                "BT /F1 12 Tf 0 0 Td (FORM) Tj ET",
+                "",
+            );
+            let got = text_of(&bytes);
+            assert!(got.contains("FORM") && got.contains("AFTER"), "got {got:?}");
+            // The form left no BT open and no font changed underneath.
+            assert!(got.find("FORM") < got.find("AFTER"), "order is traversal order: {got:?}");
+        }
+    }
+
     use super::*;
 
     #[test]

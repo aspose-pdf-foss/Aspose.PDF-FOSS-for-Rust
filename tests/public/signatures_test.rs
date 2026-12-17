@@ -47,6 +47,9 @@ fn signature_metadata() {
 fn custom_appearance() {
     let mut a = SignatureCustomAppearance::new();
     assert_eq!(a.rotation(), Rotation::None);
+    // The reference implementation's default, measured.
+    assert!(a.show_reason());
+    a.set_show_reason(false);
     assert!(!a.show_reason());
     a.set_show_reason(true);
     a.set_reason_label("Reason:".into());

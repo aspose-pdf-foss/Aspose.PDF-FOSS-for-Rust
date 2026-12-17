@@ -88,10 +88,10 @@ impl HasBase for FileAttachmentAnnotation {
             fs.push(("F", Entry::Text(file.name().to_string())));
         }
         if !file.unicode_name().is_empty() {
-            fs.push(("UF", Entry::Text(file.unicode_name().to_string())));
+            fs.push(("UF", Entry::TextString(file.unicode_name().to_string())));
         }
         if !file.description().is_empty() {
-            fs.push(("Desc", Entry::Text(file.description().to_string())));
+            fs.push(("Desc", Entry::TextString(file.description().to_string())));
         }
         if let Some(rel) = file.af_relationship().pdf_name() {
             fs.push(("AFRelationship", Entry::Name(rel.to_string())));
@@ -109,6 +109,9 @@ impl HasBase for FileAttachmentAnnotation {
     }
     fn markup_base(&self) -> Option<&crate::public::markup_annotation::MarkupBase> {
         Some(&self.markup)
+    }
+    fn markup_base_mut(&mut self) -> Option<&mut crate::public::markup_annotation::MarkupBase> {
+        Some(&mut self.markup)
     }
 }
 impl HasMarkupBase for FileAttachmentAnnotation {

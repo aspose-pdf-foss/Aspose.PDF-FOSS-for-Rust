@@ -1,0 +1,4 @@
+# canonical: signs with it and embeds this certificate; VALID
+# RSA-4096
+password|pass123
+expect|identity|CN=fixture-rsa4096|aa7ced8297ec78ca9e09030a34ae791b912f4fbb9647c75b6d2ca49b6a1de1d3|e96da92a1540998c720f86b40fcbd5a0458708c9dfae3226c5da6c9741fcb89d

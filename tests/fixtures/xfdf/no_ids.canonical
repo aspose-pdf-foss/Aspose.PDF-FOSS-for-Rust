@@ -1,0 +1,9 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="no_ids.pdf" />
+  <annots>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a1" rect="10,10,20,20" creationdate="D:20261116100000+01'00'">
+      <contents>no trailer id</contents>
+    </square>
+  </annots>
+</xfdf>

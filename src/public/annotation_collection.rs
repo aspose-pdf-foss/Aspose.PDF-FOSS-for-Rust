@@ -35,6 +35,12 @@ pub(crate) struct AnnotSave {
 pub struct AnnotationCollection {
     items: Rc<RefCell<Vec<Box<dyn Annotation>>>>,
     dirty: Rc<Cell<bool>>,
+    /// Whether an annotation was REMOVED, as opposed to added or
+    /// changed. A removal must end in a rewrite by reachability, or
+    /// the removed annotation's object stays in the file — measured;
+    /// an addition is served by an incremental append, which keeps a
+    /// signature valid. So the two need separate flags.
+    removed: Rc<Cell<bool>>,
 }
 
 impl AnnotationCollection {
@@ -78,6 +84,7 @@ impl AnnotationCollection {
         if index < items.len() {
             items.remove(index);
             self.dirty.set(true);
+            self.removed.set(true);
             Ok(())
         } else {
             Err(Error::CollectionItemNotFound(format!("annotation index {index}")))
@@ -86,8 +93,12 @@ impl AnnotationCollection {
 
     /// Remove every annotation.
     pub fn delete_all(&self) {
+        let had = !self.items.borrow().is_empty();
         self.items.borrow_mut().clear();
         self.dirty.set(true);
+        if had {
+            self.removed.set(true);
+        }
     }
 
     /// Remove every annotation (alias of [`delete_all`](Self::delete_all)).
@@ -103,6 +114,7 @@ impl AnnotationCollection {
         self.items.borrow_mut().retain(|a| keep(a.annotation_type()));
         if self.items.borrow().len() != before {
             self.dirty.set(true);
+            self.removed.set(true);
         }
     }
 
@@ -125,6 +137,7 @@ impl AnnotationCollection {
         if let Some(pos) = items.iter().position(|a| a.name() == name) {
             items.remove(pos);
             self.dirty.set(true);
+            self.removed.set(true);
             true
         } else {
             false
@@ -146,6 +159,11 @@ impl AnnotationCollection {
 
     // ---- save-through support (crate-internal) ----
 
+    /// Whether anything was removed since load — see the field.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed.get()
+    }
+
     /// Whether the collection was mutated since it was built / loaded.
     pub(crate) fn is_dirty(&self) -> bool {
         self.dirty.get()
@@ -158,7 +176,7 @@ impl AnnotationCollection {
             .iter()
             .map(|a| {
                 let r = a.rect();
-                AnnotSave {
+                let mut save = AnnotSave {
                     annotation_type: a.annotation_type(),
                     rect: [r.llx(), r.lly(), r.urx(), r.ury()],
                     contents: a.contents().to_string(),
@@ -172,7 +190,9 @@ impl AnnotationCollection {
                         .chain(a.pdf_entries())
                         .collect(),
                     carried: a.base().carried.clone(),
-                }
+                };
+                reconcile(a.base(), &mut save.entries, &mut save.carried);
+                save
             })
             .collect()
     }
@@ -219,13 +239,13 @@ fn markup_entries(
     let Some(markup) = annotation.markup_base() else { return Vec::new() };
     let mut out = Vec::new();
     if !markup.title.is_empty() {
-        out.push(("T", Entry::Text(markup.title.clone())));
+        out.push(("T", Entry::TextString(markup.title.clone())));
     }
     if !markup.subject.is_empty() {
-        out.push(("Subj", Entry::Text(markup.subject.clone())));
+        out.push(("Subj", Entry::TextString(markup.subject.clone())));
     }
     if !markup.rich_text.is_empty() {
-        out.push(("RC", Entry::Text(markup.rich_text.clone())));
+        out.push(("RC", Entry::TextString(markup.rich_text.clone())));
     }
     // §12.5.6.2 Table 178 names the two reply kinds; Undefined means
     // the file says nothing.
@@ -253,7 +273,7 @@ fn markup_entries(
 pub(crate) fn snapshot_entries(
     annotation: &dyn Annotation,
 ) -> Vec<(Vec<u8>, crate::internal::objects::Value)> {
-    let mut out: Vec<(Vec<u8>, crate::internal::objects::Value)> =
+    let mut named: Vec<(&'static str, crate::internal::annotation_io::Entry)> =
         printer_mark_entries(annotation.annotation_type())
             .into_iter()
             .chain(common_entries(annotation))
@@ -261,15 +281,60 @@ pub(crate) fn snapshot_entries(
             .chain(text_markup_entries(annotation))
             .chain(figure_entries(annotation))
             .chain(annotation.pdf_entries())
-            .map(|(key, entry)| (key.as_bytes().to_vec(), entry.to_value()))
             .collect();
+    let mut carried = annotation.base().carried.clone();
+    reconcile(annotation.base(), &mut named, &mut carried);
+    let mut out: Vec<(Vec<u8>, crate::internal::objects::Value)> =
+        named.into_iter().map(|(key, entry)| (key.as_bytes().to_vec(), entry.to_value())).collect();
     // Then whatever the source itself carried and could not name.
-    for (key, value) in &annotation.base().carried {
+    for (key, value) in &carried {
         if !out.iter().any(|(written, _)| written == key) {
             out.push((key.clone(), value.clone()));
         }
     }
     out
+}
+
+/// Rename the author `old` to `new` on this page's markup annotations
+/// (annotation_io trap 4). Crate-internal: the editor renames across a
+/// page range, and the canonical collection has no such member.
+pub(crate) fn rename_author(collection: &AnnotationCollection, old: &str, new: &str) {
+    // An empty author names no one (annotation_io trap 4): measured, not
+    // even an annotation with no /T is renamed.
+    if old.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    for annotation in collection.items.borrow_mut().iter_mut() {
+        // A markup annotation this crate built holds its author; one read
+        // from the document carries /T among its entries. A widget's or a
+        // popup's /T is not an author and is never touched.
+        if let Some(markup) = annotation.markup_base_mut() {
+            if markup.title == old {
+                markup.title = new.to_string();
+                changed = true;
+            }
+            continue;
+        }
+        if !annotation.annotation_type().is_markup() {
+            continue;
+        }
+        let base = annotation.base_mut();
+        for (key, value) in base.carried.iter_mut() {
+            if key.as_slice() != b"T" {
+                continue;
+            }
+            if let crate::internal::objects::Value::String(bytes) = value {
+                if crate::internal::text_string::decode(bytes) == old {
+                    *bytes = crate::internal::text_string::encode_compact(new);
+                    changed = true;
+                }
+            }
+        }
+    }
+    if changed {
+        collection.dirty.set(true);
+    }
 }
 
 /// Remove every annotation whose `/NM` name equals `name`.
@@ -337,6 +402,37 @@ fn figure_entries(
         out.push(("RD", Entry::Reals(vec![f.llx(), f.lly(), f.urx(), f.ury()])));
     }
     out
+}
+
+/// A common property, for [`reconcile`]: whether it still equals what
+/// was read, the keys the model writes it under, and the keys a file may
+/// hold it in.
+type Property = (bool, &'static [&'static str], &'static [&'static [u8]]);
+
+/// One value per common property of a loaded annotation (`annotation_io`
+/// trap 2): a property still equal to what was read is written as the
+/// file had it — the model's entry dropped, the carried one kept — and a
+/// changed or cleared one from the model alone, its carried entry
+/// dropped. An annotation built in memory has nothing to reconcile.
+fn reconcile(
+    base: &crate::public::annotation::AnnotationBase,
+    entries: &mut Vec<(&'static str, crate::internal::annotation_io::Entry)>,
+    carried: &mut Vec<(Vec<u8>, crate::internal::objects::Value)>,
+) {
+    let Some(read) = &base.loaded else { return };
+    let properties: [Property; 4] = [
+        (base.color == read.color, &["C"], &[b"C"]),
+        (base.flags == read.flags, &["F"], &[b"F"]),
+        (base.modified == read.modified, &["M"], &[b"M"]),
+        (base.border == read.border, &["BS", "BE"], &[b"BS", b"BE", b"Border"]),
+    ];
+    for (unchanged, model_keys, carried_keys) in properties {
+        if unchanged {
+            entries.retain(|(k, _)| !model_keys.contains(k));
+        } else {
+            carried.retain(|(k, _)| !carried_keys.contains(&k.as_slice()));
+        }
+    }
 }
 
 /// The entries §12.5.2 gives every annotation, read off the shared
@@ -484,5 +580,62 @@ mod tests {
         let b = a.clone();
         a.add(Named::make("x"));
         assert_eq!(b.count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod reconcile_tests {
+    use super::*;
+    use crate::internal::objects::Value;
+
+    fn loaded_note() -> Box<dyn Annotation> {
+        let dict = Value::Dict(vec![
+            (b"Subtype".to_vec(), Value::Name(b"Text".to_vec())),
+            (b"Rect".to_vec(), Value::Array(vec![Value::Integer(0); 4])),
+            (b"C".to_vec(), Value::Array(vec![Value::Integer(1), Value::Integer(0), Value::Integer(0)])),
+            (b"F".to_vec(), Value::Integer(4)),
+            (b"M".to_vec(), Value::String(b"D:20240102030405+01'00'".to_vec())),
+        ]);
+        let data = crate::internal::annotation_io::annot_data_from_dict(&dict).unwrap();
+        let rect = crate::public::rectangle::Rectangle::new(0.0, 0.0, 0.0, 0.0, false);
+        Box::new(crate::public::annotation::LoadedAnnotation::from_parsed(AnnotationType::Text, rect, data, 1))
+    }
+
+    /// Every key the annotation would be written with, model's first.
+    fn written(annotation: Box<dyn Annotation>) -> Vec<(String, String)> {
+        let collection = AnnotationCollection::new();
+        collection.add_loaded(annotation);
+        let save = collection.for_save().pop().unwrap();
+        let mut out: Vec<(String, String)> =
+            save.entries.iter().map(|(k, e)| (k.to_string(), format!("{:?}", e.to_value()))).collect();
+        for (k, v) in save.carried {
+            let k = String::from_utf8(k).unwrap();
+            if !out.iter().any(|(w, _)| *w == k) {
+                out.push((k, format!("{v:?}")));
+            }
+        }
+        out
+    }
+
+    fn get<'a>(entries: &'a [(String, String)], key: &str) -> Vec<&'a str> {
+        entries.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str()).collect()
+    }
+
+    /// Anchor assertion `a_changed_property_replaces_its_entry` (T2).
+    #[test]
+    fn a_changed_property_replaces_its_entry() {
+        let unchanged = written(loaded_note());
+        assert_eq!(get(&unchanged, "C"), [format!("{:?}", Value::Array(vec![Value::Integer(1), Value::Integer(0), Value::Integer(0)]))]);
+        assert_eq!(get(&unchanged, "M").len(), 1);
+        assert_eq!(get(&unchanged, "M")[0], format!("{:?}", Value::String(b"D:20240102030405+01'00'".to_vec())));
+
+        let mut note = loaded_note();
+        note.set_color(crate::public::color::Color::from_rgb(0.0, 1.0, 0.0));
+        note.set_flags(crate::public::annotation_flags::AnnotationFlags::Default);
+        note.set_modified(crate::public::date_time::DateTime::default());
+        let changed = written(note);
+        assert_eq!(get(&changed, "C"), [format!("{:?}", Value::Array(vec![Value::Real(0.0), Value::Real(1.0), Value::Real(0.0)]))]);
+        assert!(get(&changed, "F").is_empty(), "cleared flags leave no /F: {changed:?}");
+        assert!(get(&changed, "M").is_empty(), "a cleared date leaves no /M: {changed:?}");
     }
 }

@@ -1,7 +1,8 @@
 //! Bundled RSA-2048 test signer key material (self-signed cert
 //! CN="Aspose.PDF FOSS Test Signer") for the from-scratch PKCS#7
-//! signing path. Test key material only — NOT a production signer.
-#![allow(dead_code)] // consumed by rsa.rs / pkcs7_sign.rs
+//! signing path. Test key material only — NOT a production signer, and
+//! declared under `cfg(test)` so no public signing path can reach it.
+
 
 /// Public exponent (65537).
 pub(crate) const RSA_E: u32 = 65537;

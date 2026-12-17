@@ -1,0 +1,2 @@
+Two components is NOT an error — it yields the default, same as no
+attribute. A reader treating it as malformed fails here.

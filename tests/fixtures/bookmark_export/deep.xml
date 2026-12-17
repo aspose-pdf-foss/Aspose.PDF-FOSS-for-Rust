@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="ISO8859-1"?>
+<Bookmark>
+  <Title Color="0 0 0" Page="1 Fit" Action="GoTo" Open="True">Part one<Title Color="0 0 0" Page="2 Fit" Action="GoTo" Open="False">Chapter A<Title Color="0 0 0" Page="2 Fit" Action="GoTo">Section A.1</Title><Title Color="0 0 0" Page="3 Fit" Action="GoTo">Section A.2</Title></Title><Title Color="0 0 0" Page="3 Fit" Action="GoTo">Chapter B</Title></Title>
+  <Title Color="0 0 0" Page="3 Fit" Action="GoTo">Part two</Title>
+</Bookmark>

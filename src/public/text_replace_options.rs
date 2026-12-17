@@ -6,9 +6,10 @@
 //! the replacement scope, the layout/font adjustment behaviours, and
 //! an optional bounding rectangle.
 //!
-//! **Carried, not consulted**, for the same reason as
-//! [`TextEditOptions`](crate::TextEditOptions): the text-replacement
-//! capability they parameterise is not wired.
+//! **Carried, not consulted**, like
+//! [`TextEditOptions`](crate::TextEditOptions): the editor exposes them,
+//! but [`PdfContentEditor::replace_text`](crate::PdfContentEditor::replace_text)
+//! and its overloads do not read them.
 
 use crate::public::font_size_adjustment::FontSizeAdjustment;
 use crate::public::rectangle::Rectangle;

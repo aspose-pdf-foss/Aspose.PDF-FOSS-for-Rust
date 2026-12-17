@@ -1,0 +1,2 @@
+NOT the placeholder: it carries attributes, so it is a real bookmark
+whose title happens to be empty. The discriminator is the attributes.

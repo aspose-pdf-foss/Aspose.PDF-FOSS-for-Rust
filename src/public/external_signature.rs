@@ -6,6 +6,11 @@
 //! `Certificate` property and the `DigestHashAlgorithm` constructor are
 //! dropped (those crypto types are outside the shipped subset); the PFX-path
 //! constructor ships.
+//!
+//! Signing a document with one is refused when it is saved: the private-key
+//! operation is the caller's to perform externally, and the hook it would
+//! go through (`SignHash`) is outside the shipped subset — so no key here
+//! can sign, and no default key does.
 
 use crate::public::signature::Signature;
 use std::ops::{Deref, DerefMut};

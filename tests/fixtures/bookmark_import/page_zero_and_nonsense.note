@@ -1,0 +1,2 @@
+Both normalise to page 1 IN THE PARSER, so the caller cannot tell them
+from a real 1 and cannot refuse them. This is NOT the past-the-end refusal.

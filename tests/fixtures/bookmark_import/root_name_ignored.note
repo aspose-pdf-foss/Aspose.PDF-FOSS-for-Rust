@@ -1,0 +1,2 @@
+The root element's NAME is not part of the grammar. A reader that
+validates it rejects files the canonical accepts.

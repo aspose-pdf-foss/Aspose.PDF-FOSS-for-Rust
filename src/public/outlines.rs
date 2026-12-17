@@ -31,6 +31,10 @@ pub(crate) struct Node {
     /// the document's [`Document::save`](crate::Document::save) knows
     /// to (re)write the catalog's `/Outlines`.
     pub(crate) dirty: bool,
+    /// Set when an item was REMOVED. Meaningful only on the root, like
+    /// `dirty`. A removed bookmark's objects stay in the file unless the
+    /// save compacts.
+    pub(crate) removed: bool,
 }
 
 /// The per-item bookmark payload.
@@ -46,6 +50,10 @@ pub(crate) struct ItemData {
     /// `outline_io::OutlineData::carried_action`. Empty for a bookmark
     /// built in memory.
     pub(crate) carried_action: Option<crate::internal::objects::Value>,
+    /// The `/C` colour a loaded bookmark had — see
+    /// `outline_io::OutlineData::colour`. Empty for a bookmark built in
+    /// memory.
+    pub(crate) carried_colour: Option<[f64; 3]>,
 }
 
 impl Node {
@@ -56,6 +64,7 @@ impl Node {
             children: Vec::new(),
             parent: None,
             dirty: false,
+            removed: false,
         }))
     }
 
@@ -70,10 +79,12 @@ impl Node {
                 destination: None,
                 action: None,
                 carried_action: None,
+                carried_colour: None,
             }),
             children: Vec::new(),
             parent: None,
             dirty: false,
+            removed: false,
         }))
     }
 }
@@ -96,6 +107,19 @@ fn root_of(node: &Link) -> Link {
 }
 
 /// Flag the tree (via its root) as mutated since load.
+/// Record a REMOVAL on the root, as well as the change.
+pub(crate) fn mark_removed(node: &Link) {
+    let root = root_of(node);
+    let mut r = root.borrow_mut();
+    r.dirty = true;
+    r.removed = true;
+}
+
+/// Whether an item was removed since load.
+pub(crate) fn has_removed(root: &Link) -> bool {
+    root.borrow().removed
+}
+
 pub(crate) fn mark_dirty(node: &Link) {
     root_of(node).borrow_mut().dirty = true;
 }
@@ -107,7 +131,9 @@ pub(crate) fn is_dirty(root: &Link) -> bool {
 
 /// Reset the root's dirty flag (used after building a loaded tree).
 pub(crate) fn clear_dirty(root: &Link) {
-    root.borrow_mut().dirty = false;
+    let mut r = root.borrow_mut();
+    r.dirty = false;
+    r.removed = false;
 }
 
 /// Append `child` under `parent`, wiring the parent back-link.
@@ -141,7 +167,7 @@ pub(crate) fn child_at(node: &Link, index: usize) -> Option<Link> {
 /// Remove every direct child.
 pub(crate) fn clear_children(node: &Link) {
     node.borrow_mut().children.clear();
-    mark_dirty(node);
+    mark_removed(node);
 }
 
 /// Whether `target` is a direct child of `node`.
@@ -156,7 +182,7 @@ pub(crate) fn remove_child(node: &Link, target: &Link) -> bool {
     node.borrow_mut().children.retain(|c| !Rc::ptr_eq(c, target));
     let changed = node.borrow().children.len() != before;
     if changed {
-        mark_dirty(node);
+        mark_removed(node);
     }
     changed
 }
@@ -174,7 +200,7 @@ pub(crate) fn remove_child_at(node: &Link, index: usize) {
         }
     };
     if removed {
-        mark_dirty(node);
+        mark_removed(node);
     }
 }
 
@@ -187,7 +213,7 @@ pub(crate) fn remove_child_named(node: &Link, name: &str) {
         .position(|c| c.borrow().item.as_ref().map(|i| i.title.as_str()) == Some(name));
     if let Some(i) = pos {
         node.borrow_mut().children.remove(i);
-        mark_dirty(node);
+        mark_removed(node);
     }
 }
 

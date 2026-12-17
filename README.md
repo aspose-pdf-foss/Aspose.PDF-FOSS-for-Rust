@@ -81,14 +81,44 @@ flowchart TD
 - **Text rendering** — embedded TrueType, the Standard-14 substitutes, composite Type0 / CID fonts with `/CIDToGIDMap` and `/W` metrics, and Type3 fonts whose glyph procedures execute like nested forms.
 - **Font substitution** — *any* simple font with no embedded program paints: the `/BaseFont` name is mapped onto the nearest of the twelve resolvable Standard-14 faces by family, weight and slope, with the `/FontDescriptor` serif bit deciding a name that names no family, so a document's `/Arial` or `/Verdana` renders in a metric class rather than coming out blank. Platform fonts are probed first, then the bundled Liberation faces.
 - **Pluggable palette quantisation** — implement the index-bitmap-converter trait and pass it to a `TiffDevice` constructor for caller-controlled palette generation.
-- **Annotations** — the markup, geometry, printer-mark and widget families with their appearance, state and flag types, written with the entries §12.5.2 and §12.5.6 give them: the colour and flags, the border with its style, dash and cloudy effect, the markup author and opacity, and the entry that gives each type its shape — an ink annotation's `/InkList`, a line's `/L` and the rest of its Table 177, a polygon's `/Vertices` and intent, a text-markup annotation's `/QuadPoints`, a free text annotation's required `/DA`, a file attachment's required `/FS`, a link's or a widget's `/A` action, and the §12.9 `/Measure` dictionary a dimension line, polygon or polyline is measured against, down to the per-axis `/NumberFormat` entries. The two dates — `/M` and a markup annotation's `/CreationDate` — are written when they are given and omitted when they are not, so nothing is stamped with a time the caller never stated. An annotation loaded from a document keeps the entries this model does not name, so rewriting a page does not strip them.
-- **Forms** — AcroForm field types (text, checkbox, radio, choice, list, combo, date, barcode, signature) and their appearance types, written as the merged field / widget objects §12.7.3.1 asks for: the `/Ff` flags each type is defined by (DoNotSpellCheck included, with Table 230's restriction to an editable combo box), a choice field's `/Opt` options and both halves of a selection — the `/V` value a viewer displays and the `/I` indices it was chosen by — a text field's `/MaxLen` and comb cells, the `/MK` captions and check-box mark, `/DA`, `/BS`, the user-facing and export names, and the action a field runs. `FormEditor` configures a field by name and `Form::flatten` drops the form structurally.
+- **Annotations** — the markup, geometry, printer-mark and widget families with their appearance, state and flag types, written with the entries §12.5.2 and §12.5.6 give them: the colour and flags, the border with its style, dash and cloudy effect, the markup author and opacity, and the entry that gives each type its shape — an ink annotation's `/InkList`, a line's `/L` and the rest of its Table 177, a polygon's `/Vertices` and intent, a text-markup annotation's `/QuadPoints`, a free text annotation's required `/DA`, a file attachment's required `/FS`, a link's or a widget's `/A` action (a go-to action's destination written as the array that refers to the page object, §12.3.2.2), and the §12.9 `/Measure` dictionary a dimension line, polygon or polyline is measured against, down to the per-axis `/NumberFormat` entries. The two dates — `/M` and a markup annotation's `/CreationDate` — are written when they are given and omitted when they are not, so nothing is stamped with a time the caller never stated. An annotation loaded from a document reports its colour, date, flags, border, appearance state and page, and keeps the entries this model does not name, so rewriting a page does not strip them; `PdfAnnotationEditor::modify_annotations_author` renames the author of markup annotations across a page range, loaded or built here, and never touches a widget's field name. All four exchange paths ship: annotations go out to XFDF (ISO 19444-1) and come back in, in from FDF (§12.7.7), and straight across from another PDF. The three import paths deliberately disagree on a page beyond the document — XFDF and PDF-to-PDF refuse the whole call, FDF skips the one annotation and keeps the rest — because each matches the reference implementation's own answer for its own input shape.
+- **Forms** — AcroForm field types (text, checkbox, radio, choice, list, combo, date, barcode, signature) and their appearance types, written as the merged field / widget objects §12.7.3.1 asks for: the `/Ff` flags each type is defined by (DoNotSpellCheck included, with Table 230's restriction to an editable combo box), a choice field's `/Opt` options and both halves of a selection — the `/V` value a viewer displays and the `/I` indices it was chosen by — a text field's `/MaxLen` and comb cells, the `/MK` captions and check-box mark, `/DA`, `/BS`, the user-facing and export names, and the action a field runs. `FormEditor` configures a field by name and `Form::flatten` drops the form structurally. A loaded form is filled through `Form::get_by_name_mut`, a nested field by its full name (`Name.First`): a text field whose value changed is drawn anew on every widget it has, in its own `/DA`, alignment, comb and multi-line layout, a check box or radio button gets the `/AS` state its value names, and a field family under `/Kids` keeps its shape on save.
 - **Creation** — a document built from nothing: `Document::new`, appended or inserted pages, and content authored onto them through `Page::paragraphs` (text fragments, tables, drawings), `TextBuilder`, `Page::artifacts`, annotations, form fields, bookmarks and attachments. `Page::add_image` places an image and draws it.
 - **Encryption** — RC4-40, RC4-128, AES-128 and AES-256 (security-handler revisions 2, 3, 4 and 6), read and write.
 - **Attachments** — embed a file into the document's `/Names /EmbeddedFiles` with its description, MIME type, associated-file relationship and file system, and read the bytes back out through `PdfExtractor`, undoing a Flate, LZW, ASCII85 or ASCIIHex filter chain.
 - **Document metadata** — `DocumentInfo` typed accessors with custom-key add / remove / clear, and XMP read and written through `Metadata`.
 - **Image placement** — an absorber reporting where each image is drawn on a page, with its matrix, rectangle, rotation, effective resolution and compositing state.
 - **Charset codec** — an `Encoding` type (utf-8, utf-16-le, utf-16-be, latin-1, windows-1252) standing in for the canonical library's platform encoding type, authored from its contract.
+- **Text replacement** — `PdfContentEditor::replace_text` and its four overloads rewrite the text a
+  page shows, splicing the content stream so every operator the edit does not touch comes through
+  byte-identical. A match is the text drawn on ONE LINE, so it may span several show operators, a
+  `TJ` array's elements, a kern or a horizontal move; only a change of vertical position ends it.
+  Text after the replacement is re-anchored with an absolute `Tm` from real glyph metrics so it
+  does not shift — measured in the state the replacement is actually drawn in, which is where this
+  diverges from the reference implementation. A replacement the page's font cannot represent is
+  refused outright rather than half-encoded.
+- **Page transformation** — `PdfPageEditor` stages a move, a zoom, a rotation, a page size and an
+  alignment, and `apply_changes` applies them as ONE transformation: each page's existing content
+  moves into a Form XObject and the page is given a new content stream that draws it through a
+  single matrix. The old content is never parsed, so content this crate could not interpret
+  transforms correctly anyway. A rotation turns the content and swaps the page box rather than
+  writing `/Rotate`, and `set_process_pages` scopes the whole thing — an empty selection meaning
+  every page. Page transitions and display durations are written as `/Trans` and `/Dur`.
+- **Forms on several pages, taken apart** — a field whose appearances sit on several pages is a
+  parent dictionary carrying `/Kids` and one widget per page (§12.7.3.1).
+  `Form::make_form_annotations_independent` promotes the widgets on a given page out of that
+  arrangement: each keeps its own geometry, page and appearance, gains the parent's field entries,
+  and gets a name of its own. The promoted widget keeps its object id, so the page's `/Annots`
+  needs no rewrite. Names diverge from the reference implementation deliberately — it uses
+  `<parent>0` with no uniqueness check, which §12.7.3.1 forbids; this crate takes the next free
+  suffix.
+- **Stamps are objects, not marks** — `PdfFileStamp` writes each stamp as a Form XObject carrying
+  a `/StampId`, drawn inside an `/Artifact … BDC … EMC` block, so it can be found again.
+  `PdfContentEditor` then deletes, hides, shows and moves a stamp by that id or by its position on
+  the page: hiding is reversible because the tag that replaces the draw records which form it hid,
+  while deleting is not. The stamp's form object is never removed — two blocks may draw the same
+  form, so collecting it could blank an unrelated stamp. A delete by several indices resolves them
+  against the numbering before the call, which is why that member takes a slice.
 - **Facades** — the task-oriented layer: `PdfFileEditor`, `PdfFileSecurity`, `PdfFileSignature`, `FormEditor`, `PdfAnnotationEditor`, `PdfBookmarkEditor`, `PdfExtractor`, `PdfPageEditor`, `PdfFileInfo`, `PdfXmpMetadata`, `PdfFileStamp`, `PdfContentEditor` and `PdfConverter`.
 - **No dependencies, and no `unsafe`** — the crate is built with `#![forbid(unsafe_code)]`, so a memory-safety defect cannot become undefined behaviour.
 
@@ -102,14 +132,19 @@ against this crate.
 ```toml
 # Cargo.toml
 [dependencies]
-aspose-pdf-foss = "1.26"
+aspose-pdf-foss = { git = "https://github.com/aspose-pdf-foss/Aspose.PDF-FOSS-for-Rust", tag = "v1.26.12" }
 ```
 
+Releases up to 1.26.12 are published as source, under their tags; the first release on
+crates.io is 1.27.1, in January 2027, after which the dependency is
+`aspose-pdf-foss = "1.27"`.
+
 Releases are numbered `1.YY.MM` — the major pinned at `1`, the minor the release year, the
-patch the release month — at a cadence of one release a month. Every `1.x` is
-semver-compatible and the public surface only grows, so Cargo may upgrade a `"1.26"`
-requirement to a later year without breaking a caller. See [CHANGELOG.md](CHANGELOG.md) for
-the shipping surface and the full versioning policy.
+patch the release month — at a cadence of one release a month. From 1.27.1 on, names and
+signatures stay for the whole 1.x line, and a behaviour that disagrees with the reference
+implementation or the PDF standard is corrected as a defect, each such fix listed in the
+changelog. See [CHANGELOG.md](CHANGELOG.md) for the shipping surface and the full versioning
+policy.
 
 ### Build From Source
 
@@ -297,18 +332,103 @@ println!("{}x{} / {}x{} / {}x{}",
 
 ### Build a Document From Scratch
 
-`examples/12_create_features.rs` is the full tour: it authors ten pages — a bookmarked cover,
-a table of contents with dot leaders, a Standard-14 font grid with a watermark, an AcroForm,
-nine annotation subtypes, an itemised table with a column-spanned total, vector graphics, a bar
-chart, and a document-level attachment — then reopens the result, rasterises its vector page
-and embeds that rendering back onto page 4, so the image is the library's own output.
+`examples/12_create_features.rs` is the creation tour: it authors ten pages — a bookmarked
+cover with a link to a named destination, a table of contents with dot leaders, a Standard-14
+font grid with the text state (underline, strike-out, superscript and subscript, spacing,
+scaling, outline, invisible text) and a watermark, an AcroForm of seven field types, thirteen
+annotation subtypes, an itemised table with a column-spanned total, vector graphics, a bar
+chart of measured text widths, and a document-level attachment — then reopens the result,
+rasterises its vector page and embeds that rendering back onto page 4, so the image is the
+library's own output.
 
 ```sh
 cargo run --example 12_create_features -- showcase.pdf
 cargo run --example 07_render_png -- showcase.pdf 8 page8.png
 ```
 
-Twelve runnable example programs live in [`examples/`](examples/); the sample PDFs they take
+### Sign, Verify and Remove Signatures
+
+`examples/13_sign_and_verify.rs` signs an empty signature field by its name, appends a second,
+visible signature in a new field as an incremental revision, reads both back — revision, reason,
+location, contact, whether each covers the whole file, and whether it verifies — then shows a
+one-byte change voiding both, and removes them. It signs with the suite's test certificate unless
+given a PKCS#12 file and its password.
+
+```sh
+cargo run --example 13_sign_and_verify -- signed/
+cargo run --example 13_sign_and_verify -- signed/ my_certificate.p12 my_password
+```
+
+### Fill In a Saved Form
+
+`examples/14_fill_form.rs` builds an application form, saves it empty, then reopens it and fills
+each field by name — text, multi-line text, a check box, a radio group and a combo box — and reads
+the values back from the saved file. It goes on to adjust the loaded form with `FormEditor`, fill a
+field inside a family by its full name (`Name.First`), and flatten the result.
+
+```sh
+cargo run --example 14_fill_form -- forms/
+```
+
+### Exchange Review Comments
+
+`examples/15_annotation_exchange.rs` makes a reviewed copy of a draft, exports its annotations as
+XFDF, and imports them into the clean draft; it also copies annotations straight from one PDF into
+another, filtered by type, and imports an FDF. Then it tidies the imported comments: renames the
+reviewer, deletes one comment by name, and extracts the remaining notes.
+
+```sh
+cargo run --example 15_annotation_exchange -- comments/
+```
+
+### Bookmarks
+
+`examples/16_bookmarks.rs` gives a six-page report an outline with `PdfBookmarkEditor`: one
+bookmark per chapter by page number, and an appendix built as a `Bookmark` tree with a bold child
+and one to a point on its page. It reads the outline back, renames and deletes bookmarks by title,
+exports the outline as XML and imports it into the bare report, writes it as an HTML contents page,
+and finally gives every page a bookmark of its own.
+
+```sh
+cargo run --example 16_bookmarks -- bookmarks/
+```
+
+### Stamps and Replacing Text
+
+`examples/17_stamps_and_replace_text.rs` stamps a three-page invoice with `PdfFileStamp` — a
+header, a footer and page numbers in Roman numerals, each with its own stamp id — then uses
+`PdfContentEditor` to hide, show, move and delete those stamps by id, and to replace text in place:
+the first occurrence of a word, the same word on a given page, and a figure redrawn at a larger
+size.
+
+```sh
+cargo run --example 17_stamps_and_replace_text -- stamps/
+```
+
+### Reshape Pages
+
+`examples/18_page_transform.rs` uses `PdfPageEditor` to turn one page of a document, refit every
+page to A4 with the content zoomed and centred, shift one page's content, and add slide-show
+transitions — each applied by `apply_changes` as one transformation per page, without reading what
+the page draws. It ends with `Page::set_rotate`, which turns a page only when it is displayed.
+
+```sh
+cargo run --example 18_page_transform -- pages/
+```
+
+### Protect a Document
+
+`examples/19_encrypt.rs` encrypts a document with a user and an owner password, opens it four ways
+— no password, a wrong one, each of the two — and reports what `PdfFileInfo` sees each time. It
+edits the document opened with the user password and saves it (the file stays protected, and both
+passwords still open it), changes the passwords with the owner's after the user's is refused, and
+removes the protection. The last step does the same through `PdfFileSecurity`.
+
+```sh
+cargo run --example 19_encrypt -- encrypt/
+```
+
+Nineteen runnable example programs live in [`examples/`](examples/); the sample PDFs they take
 live in [`pdfs/`](pdfs/).
 
 ## Project Structure
@@ -322,7 +442,7 @@ live in [`pdfs/`](pdfs/).
 │   ├── public/             # public-API tests
 │   ├── internal/           # per-primitive gate drivers
 │   └── fixtures/           # fixture corpus
-├── examples/               # 12 runnable programs (cargo run --example NAME)
+├── examples/               # 19 runnable programs (cargo run --example NAME)
 ├── pdfs/                   # sample PDFs for the examples
 ├── Cargo.toml
 ├── LICENSE                 # MIT
@@ -580,7 +700,7 @@ devices share — so a device is chosen by the trait it implements, not by a for
 | `RadioButtonField` | struct | A radio-button group field. |
 | `RadioButtonOptionField` | struct | One selectable option within a radio-button group. |
 | `Rectangle` | struct | An axis-aligned rectangle (lower-left + upper-right corners). |
-| `RedactionAnnotation` | struct | A redaction annotation marking a region to be removed. |
+| `RedactionAnnotation` | struct | A redaction annotation marking a region to be removed. The content is genuinely removed: the document is rewritten rather than appended to, so the redacted bytes do not survive in the file. Refused on documents whose objects live in object streams, where the rewrite cannot see the whole graph. |
 | `RegistrationMarkAnnotation` | struct | A registration printer mark anchored to a page side. |
 | `RenderingOptions` | struct | Bag of rendering policy consulted by image-device pipelines. |
 | `ReplaceAdjustment` | enum | How the surrounding layout is adjusted after a text replacement. |
@@ -675,6 +795,8 @@ devices share — so a device is chosen by the trait it implements, not by a for
   and `clear_custom_data`; `Metadata` carries the XMP packet, read and written independently.
 - `Bookmarks` / `Bookmark`, `ExplicitDestination` and the named-destination surface cover the
   outline tree and navigation targets; `PageLabel` writes the `/PageLabels` numbering tree.
+  `PdfBookmarkEditor` creates, renames, deletes and extracts bookmarks in the bound document's
+  outline, at every depth, and the result is in the file on save.
 
 ### Text Extraction and Writing
 
@@ -721,13 +843,24 @@ devices share — so a device is chosen by the trait it implements, not by a for
 
 - `Document::encrypt` stages encryption applied on the next save: RC4-40, RC4-128, AES-128 and
   AES-256 (security-handler revisions 2, 3, 4 and 6), with `Permissions` bits and a choice of
-  whether metadata is encrypted. `PdfFileSecurity` is the file-level facade.
-- `PdfFileSignature` carries PKCS#1, PKCS#7 and detached PKCS#7 signatures and DocMDP
-  permissions; the signature dictionary takes the signer, reason, location, contact and time from
-  the signature object, and a PKCS#7 too long for its `/Contents` placeholder is refused rather
-  than truncated into a signature that looks well-formed and fails to verify. Loading a
-  certificate to sign *with* is in the unwired set — see
-  [Scope and Limitations](#scope-and-limitations).
+  whether metadata is encrypted. An encrypted file opened with either password is decrypted in
+  memory and saved under the same protection — both passwords still open it — until `decrypt`
+  removes it or `change_passwords`, which needs the owner password, replaces its passwords.
+  `PdfFileSecurity` is the file-level facade; `PdfFileInfo` reports how a file opens.
+- `PdfFileSignature` signs with the caller's certificate — an RSA key and its certificate read
+  from a PFX (PKCS#12) file — in the encoding the signature type names: `PKCS7` as
+  `adbe.pkcs7.sha1`, `PKCS7Detached` as `adbe.pkcs7.detached`, `PKCS1` and the page call that
+  takes no signature object as `adbe.x509.rsa_sha1`; a certification keeps the type it wraps.
+  With no certificate, or one that cannot be used, the save is refused and writes nothing — no
+  default key ever signs. `verify_signature` checks all three forms. A signature too long for its
+  `/Contents` placeholder is refused rather than truncated into one that looks well-formed and
+  fails to verify. EC keys are refused, as are PFX files protected with AES-192 or PBMAC1.
+- A signed field shows its signature: the signer (the certificate's subject), the date, and the
+  reason, location and contact, in the font, size, colours, labels and rotation
+  `SignatureCustomAppearance` sets — with its defaults those of the reference implementation. The
+  text is drawn in a standard font (Arial as Helvetica, Courier New as Courier, Times New Roman as
+  Times); another family refuses the signature, and a character outside WinAnsiEncoding is drawn
+  as `?` while the signature dictionary keeps the text whole.
 
 ### Facades
 
@@ -755,26 +888,55 @@ when the crate was cut, not how much of the canonical surface it covers.
 
 **Surface that is present but not wired.** Part of the public API ships without being connected
 to the engine: those methods are marked in their rustdoc and **panic** when called, naming the
-capability that would unblock them. They never report a quiet success. There are 57 such
-methods, each in one of these five positions:
+capability that would unblock them. They never report a quiet success. There are 8 such
+methods, each in one of these four positions:
 
 - **Not built yet.** A sibling FOSS track ships it, so the parity ceiling allows it: this is work
-  the crate intends to do rather than a boundary it has drawn. XFDF / FDF annotation
-  import-export, bookmark serialisation, content-stream text replacement, barcode rendering,
-  document-level additional actions, and a regular-expression text search — which today refuses
-  rather than answering a pattern with a literal match.
-- **No sibling FOSS track ships it.** Peer parity is this project's working ceiling, so this is
-  not ours to add: signature removal with the revision rewrite it needs.
-- **This crate's object model cannot express it.** Stamp manipulation by id — a stamp is drawn
-  into the page's content stream, so there is no object left to find, hide or move; copying a form
-  field, which needs a second field of the same concrete type where the model offers a trait
-  object that cannot be cloned; reading an annotation back as its concrete type; and binding a
-  field to several pages, which needs shared handles the model deliberately does not have.
-- **It needs an appearance generator.** This crate writes interactive objects and lets a viewer
-  draw them, so anything that must *draw* first — regenerating an annotation's appearance stream,
-  burning a field's value into the page — has nothing to draw with.
+  the crate intends to do rather than a boundary it has drawn. A regular-expression text search,
+  which today refuses rather than answering a pattern with a literal match; and GIVING a form field an
+  appearance on another page, which needs a `/Kids` path in the form writer. Taking a shared
+  field's appearances APART already works — see below.
+- **This crate's object model cannot express it.** Reading an annotation back as its concrete
+  type.
+
+  Copying a form field was listed here too, on the grounds that it needs a second field of the
+  same concrete type where the model offers a trait object that cannot be cloned. That was a
+  **category error**: the operation never touches the object model. A field is a dictionary, the
+  "typed state" that made a careless copy dangerous is `/Opt` and `/MK`, and a boxed action is
+  `/A`, carried verbatim the way the outline writer already carries one it cannot describe. The
+  trait object was never in the way because it was never on the path. **Field copying now
+  ships**, and the dictionary work it needed was already in the crate, written a day earlier for
+  taking a shared field apart.
+- **It needs an appearance generator.** This crate draws the appearance of a text field whose value
+  changed and of a signed signature field, and otherwise writes interactive objects and lets a
+  viewer draw them; anything else that must *draw* first — regenerating an annotation's appearance
+  stream, burning a field's value into the page — has nothing to draw with yet. Adding a barcode to a field
+  is the same wall from the other side: the Code 128 encoder behind it *is* built and frozen by
+  its own gate, but the symbol has to be painted into the field's appearance stream, and no
+  viewer will draw one from a text field's value — nothing in the PDF field model says "render
+  this as a barcode", which is why the reference implementation paints it itself.
 - **It is a deliberate boundary.** A privilege check and a file specification's raw contents are
   each a single member outside the shipped subset.
+
+Bookmark XML *import* used to be listed here too, on the grounds that the reference
+implementation raises `NotImplementedException` there itself and the format has no specification.
+Re-measured, that was true of one destination kind — a URI action — and wrong about the member:
+importing the XML this crate's own exporter emits works. The format argument fell with it, since
+the bytes to read are the bytes already written and frozen by an anchor. **Import now ships**,
+and in three places it deliberately does not match the reference implementation — each argued in
+the primitive's overlay and pinned by a fixture that holds both outcomes:
+
+- **Character references always decode.** The reference implementation corrupts them when a title
+  holds exactly one *distinct* reference value: a character above U+007F vanishes, and `&#39;`
+  comes back as a different character entirely. A bookmark titled `Résumé`, which this crate's own
+  writer emits as `R&#233;sum&#233;`, would read back as `Rsum`. A reader that cannot read its own
+  writer's output is not compatible with anything, including itself.
+- **A URI destination is read** rather than raising, since the writer emits one.
+- **The empty-document placeholder imports as nothing**, closing a round trip the reference
+  implementation leaves open — export a document with no bookmarks, import the result, and it
+  gains a nameless one.
+
+Bookmark XML and HTML *export* both ship.
 
 Where a property is carried but not written, its rustdoc says so **and says what is missing** — a
 second object the writer has no place for, a stage the encoder does not have, an entry the format
@@ -791,6 +953,12 @@ succeeds and that part of the page is simply absent.
 
 Symbol and ZapfDingbats have no text-face substitute and are left unpainted rather than drawn
 with the wrong glyphs.
+
+**Known issues.** Four defects are known and not yet fixed: text drawn by separate Form XObjects
+(two stamps, say) can be extracted joined on one line; `FormEditor::set_field_alignment` writes
+the new alignment without redrawing the field's appearance; a `DateField`'s value is not written;
+and every markup annotation the crate creates carries `/RT /R` even when it replies to nothing.
+`CHANGELOG.md` describes each.
 
 ## Development and Testing
 

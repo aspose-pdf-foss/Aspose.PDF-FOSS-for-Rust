@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="flags.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <square page="0" date="D:20261116103000+01'00'" flags="print,nozoom,readonly,locked" name="a1" rect="10,700,60,740" creationdate="D:20261116100000+01'00'">
+      <contents>four flags</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" name="a2" rect="70,700,120,740" creationdate="D:20261116100000+01'00'">
+      <contents>no flags</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" name="a3" rect="130,700,180,740" creationdate="D:20261116100000+01'00'">
+      <contents>flags absent</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" flags="invisible,hidden,print,nozoom,norotate,noview,readonly,locked,togglenoview,lockedcontents" name="a4" rect="190,700,240,740" creationdate="D:20261116100000+01'00'">
+      <contents>every flag</contents>
+    </square>
+  </annots>
+</xfdf>

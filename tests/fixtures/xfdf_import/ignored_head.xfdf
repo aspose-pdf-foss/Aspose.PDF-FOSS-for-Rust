@@ -1,0 +1,9 @@
+<xfdf xmlns="http://ns.adobe.com/xfdf/">
+  <f href="/nowhere/at/all.pdf" />
+  <ids original="0011AB" modified="FFCD" />
+ <annots>
+  <square page="0" color="#FF0000" date="D:20261124103000+01'00'" flags="print" name="headignored" rect="10,10,60,60" title="Auth">
+    <contents>body</contents>
+  </square>
+ </annots>
+</xfdf>

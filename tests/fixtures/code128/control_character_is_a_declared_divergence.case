@@ -1,0 +1,18 @@
+# Hand-authored, and deliberately NOT produced by the two-oracle
+# agreement that wrote the rest of this corpus — because the two
+# oracles DISAGREE here, on purpose.
+#
+# The canonical ACCEPTS a code point below 32. Measured: "A\x1fB" came
+# out as START_B, 'A', 101, 95, 'B' — value 101 is a function
+# character that reaches a single control character, and v1 does not
+# emit it (see code128.yaml, out of scope for v1).
+#
+# So v1 REJECTS this input while the canonical encodes it. That is a
+# declared narrowing rather than a defect, and this case exists to pin
+# it: if the encoder ever starts accepting control characters, this
+# fails and someone has to decide whether set A has arrived.
+#
+# input: 'A\x1fB'
+op encode
+data_hex 411f42
+expected_error unsupported_character

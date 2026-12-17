@@ -543,3 +543,62 @@ fn a_page_converts_itself_to_png() {
     assert_eq!(from_page[..8], PNG_SIGNATURE, "a PNG signature");
     assert_eq!(from_page, from_doc, "both routes render the same page");
 }
+
+/// Anchor `page_renderer`, device raster dimensions: each page extent
+/// is scaled by dpi / 72 and CEILED, with an epsilon so an exact
+/// integer product stays exact; and a page under `/Rotate` 90 or 270 is
+/// displayed landscape, so the device width takes the page's y-extent.
+/// The rotated content must keep its proportions: a square drawn on a
+/// turned page is still a square on the raster, not a rectangle
+/// stretched to a portrait canvas.
+#[test]
+fn the_raster_is_ceiled_and_a_turned_page_is_landscape() {
+    use aspose_pdf_foss::{Color, DrawingRectangle, Graph, GraphInfo, Rotation, Shape};
+    let size_of = |doc: &Document, dpi: i32| {
+        let device = PngDevice::with_resolution(Resolution::new(dpi).unwrap());
+        let info = device.get_bitmap(&doc.pages().get(1).unwrap()).expect("get_bitmap");
+        (info.width(), info.height(), info.pixel_bytes().to_vec())
+    };
+    let reopened = |doc: &Document| {
+        let mut bytes = Vec::new();
+        doc.save_to_writer(&mut bytes).unwrap();
+        Document::from_bytes(bytes).unwrap()
+    };
+
+    // A4 in its exact size: 595.276 x 841.89 pt at 150 dpi is
+    // 1240.16 x 1753.94 px, so 1241 x 1754 — and Letter's integer 792
+    // at 150 dpi stays 1650.
+    let doc = Document::new();
+    doc.pages().add().set_page_size(595.276, 841.89);
+    let (w, h, _) = size_of(&reopened(&doc), 150);
+    assert_eq!((w, h), (1241, 1754));
+    let doc = Document::new();
+    doc.pages().add();
+    let (w, h, _) = size_of(&reopened(&doc), 150);
+    assert_eq!((w, h), (1275, 1650));
+
+    // A Letter page with a 100 pt black square, turned by /Rotate 90.
+    let doc = Document::new();
+    let page = doc.pages().add();
+    let mut graph = Graph::new(100.0, 100.0);
+    graph.set_left(100.0);
+    graph.set_top(100.0);
+    let mut square = DrawingRectangle::new(0.0, 0.0, 100.0, 100.0);
+    let mut fill = GraphInfo::new();
+    fill.set_fill_color(Color::from_argb_rgb(0, 0, 0));
+    square.set_graph_info(fill);
+    graph.add_shape(Box::new(square));
+    page.paragraphs().add(Box::new(graph));
+    page.set_rotate(Rotation::On90);
+    let (w, h, pixels) = size_of(&reopened(&doc), 72);
+    assert_eq!((w, h), (792, 612), "landscape");
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+    for (i, px) in pixels.chunks(4).enumerate() {
+        if px[0] < 128 {
+            let (x, y) = ((i as i32) % w, (i as i32) / w);
+            (min_x, max_x, min_y, max_y) = (min_x.min(x), max_x.max(x), min_y.min(y), max_y.max(y));
+        }
+    }
+    let (sw, sh) = (max_x - min_x + 1, max_y - min_y + 1);
+    assert!((sw - 100).abs() <= 1 && (sh - 100).abs() <= 1, "the square stays 100 x 100, got {sw} x {sh}");
+}

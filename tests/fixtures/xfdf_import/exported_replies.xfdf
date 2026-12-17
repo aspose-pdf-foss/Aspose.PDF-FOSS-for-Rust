@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="replies.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <text page="0" date="D:20261116103000+01'00'" flags="print" name="a1" rect="50,700,70,720" title="Nina" creationdate="D:20261116100000+01'00'">
+      <contents>parent note</contents>
+      <popup page="0" flags="print" rect="200,650,400,750" />
+    </text>
+    <text page="0" date="D:20261116103000+01'00'" flags="print" name="a3" rect="50,600,70,620" title="Oscar" creationdate="D:20261116100000+01'00'" inreplyto="a1" replyType="reply">
+      <contents>a reply</contents>
+    </text>
+    <text page="0" date="D:20261116103000+01'00'" flags="print" name="a4" rect="50,550,70,570" title="Peggy" creationdate="D:20261116100000+01'00'" inreplyto="a1" replyType="group">
+      <contents>grouped</contents>
+    </text>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a5" rect="100,400,200,450" title="Quinn" creationdate="D:20261116100000+01'00'">
+      <contents-richtext><body><p>bold <b>here</b></p></body></contents-richtext>
+    </square>
+  </annots>
+</xfdf>

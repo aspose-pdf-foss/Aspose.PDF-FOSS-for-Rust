@@ -7,10 +7,11 @@
 //! an optional replacement font. It is consulted by the editing
 //! constructors of [`TextFragmentAbsorber`](crate::TextFragmentAbsorber).
 //!
-//! **Carried, not consulted.** They describe how content-stream text
-//! replacement would behave, and that capability is not wired — the
-//! methods that would use it panic, naming the slug that unblocks them.
-//! See the crate README's scope note.
+//! **Carried, not consulted.** Text replacement ships —
+//! [`PdfContentEditor::replace_text`](crate::PdfContentEditor::replace_text)
+//! and its overloads — but nothing in this crate reads these options:
+//! an absorber built with them finds what it would find without them,
+//! and a replacement behaves the same whatever they hold.
 
 use crate::public::clipping_paths_processing_mode::ClippingPathsProcessingMode;
 use crate::public::font::Font;

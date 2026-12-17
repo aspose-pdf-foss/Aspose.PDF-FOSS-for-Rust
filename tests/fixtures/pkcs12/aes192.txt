@@ -1,0 +1,4 @@
+# canonical: signs with it and embeds this certificate; VALID — DECLARED DIVERGENCE: the canonical reads AES-192; the shared aes_cbc provides 128/256 only
+# T9: AES-192 under PBES2 — not provided by aes_cbc
+password|pass123
+expect|refused|unsupported

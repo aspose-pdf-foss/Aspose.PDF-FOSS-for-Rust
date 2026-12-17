@@ -263,6 +263,9 @@ impl HasBase for LineAnnotation {
     fn markup_base(&self) -> Option<&crate::public::markup_annotation::MarkupBase> {
         Some(&self.markup)
     }
+    fn markup_base_mut(&mut self) -> Option<&mut crate::public::markup_annotation::MarkupBase> {
+        Some(&mut self.markup)
+    }
 }
 
 impl HasMarkupBase for LineAnnotation {

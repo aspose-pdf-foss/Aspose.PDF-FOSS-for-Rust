@@ -1,0 +1,3 @@
+A bare page number does not resolve: page 0, meaning NO destination.
+The sibling with a proper destination is what stops "every page is 0" from
+passing this case instead.

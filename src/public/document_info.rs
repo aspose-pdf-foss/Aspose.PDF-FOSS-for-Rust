@@ -39,9 +39,27 @@ const PREDEFINED_KEYS: &[&str] = &[
 /// `DocumentInfo` carries a list of `(key, value)` pairs in
 /// insertion order. Reading a key that is absent returns the
 /// empty string `""` (the canonical "unset" representation).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct DocumentInfo {
     entries: Vec<(String, String)>,
+    /// Whether any entry changed since load.
+    ///
+    /// Raised by EVERY edit through `Document::info_mut()` — `add`,
+    /// `remove`, the setters, a custom key — and read by
+    /// `Document::save`. An edit that does not raise it is silently
+    /// discarded on save: the file comes back byte-identical.
+    dirty: bool,
+    /// Whether an entry was REMOVED. The removed value stays in the
+    /// superseded `/Info` object unless the save compacts — measured.
+    removed: bool,
+}
+
+/// Equal when the ENTRIES are equal. The change-tracking flags are
+/// bookkeeping about the save, not part of the information.
+impl PartialEq for DocumentInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
 }
 
 impl DocumentInfo {
@@ -73,24 +91,55 @@ impl DocumentInfo {
             return Err(Error::DuplicateInfoKey(key));
         }
         self.entries.push((key, value.into()));
+        self.dirty = true;
         Ok(())
     }
 
     /// Remove the entry under `key`, if any. No-op when absent.
     pub fn remove(&mut self, key: &str) {
+        let before = self.entries.len();
         self.entries.retain(|(k, _)| k != key);
+        self.mark_removed_if(before);
     }
 
     /// Remove every entry — both predefined and custom.
     pub fn clear(&mut self) {
+        let before = self.entries.len();
         self.entries.clear();
+        self.mark_removed_if(before);
     }
 
     /// Remove only the custom (non-predefined) keys; leaves
     /// the predefined named entries intact.
     pub fn clear_custom_data(&mut self) {
+        let before = self.entries.len();
         self.entries
             .retain(|(k, _)| Self::is_predefined_key(k));
+        self.mark_removed_if(before);
+    }
+
+    fn mark_removed_if(&mut self, before: usize) {
+        if self.entries.len() != before {
+            self.dirty = true;
+            self.removed = true;
+        }
+    }
+
+    /// Whether any entry changed since load.
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Whether an entry was removed since load.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed
+    }
+
+    /// Forget the change flags — for a model built from a file, whose
+    /// entries were loaded, not edited.
+    pub(crate) fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.removed = false;
     }
 
     /// Read-only view of every `(key, value)` pair in
@@ -115,10 +164,14 @@ impl DocumentInfo {
         let key = key.into();
         let value = value.into();
         if let Some(slot) = self.entries.iter_mut().find(|(k, _)| *k == key) {
+            if slot.1 == value {
+                return;
+            }
             slot.1 = value;
         } else {
             self.entries.push((key, value));
         }
+        self.dirty = true;
     }
 }
 
@@ -138,9 +191,9 @@ macro_rules! predefined_accessor {
 
             #[doc = $doc]
             #[doc = ""]
-            #[doc = "Overwrites any existing value for this key. The mutation"]
-            #[doc = "stays in-memory; persistence requires the corresponding"]
-            #[doc = "`Document::set_<key>` convenience or a future typed setter."]
+            #[doc = "Overwrites any existing value for this key. The change"]
+            #[doc = "is written on the next save of the document this came"]
+            #[doc = "from via `Document::info_mut`."]
             pub fn $setter(&mut self, value: impl Into<String>) {
                 self.set_entry($key, value);
             }

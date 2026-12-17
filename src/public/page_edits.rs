@@ -150,6 +150,26 @@ pub(crate) struct PageContentEdit {
     /// Font resources the content references (added to the page's
     /// `/Resources` `/Font`).
     pub fonts: Vec<EditFont>,
+    /// Present when this edit is a STAMP rather than plain appended
+    /// content. A stamp does not join the page's appended chunk: it
+    /// becomes a Form XObject of its own, drawn inside an
+    /// `/Artifact … BDC … EMC` block, so that it can be found,
+    /// hidden, moved or deleted afterwards by its id.
+    pub stamp: Option<StampPlacement>,
+}
+
+/// Where a stamp goes and what identifies it.
+///
+/// `content` is rendered at the ORIGIN and the position travels here,
+/// into the block's `cm`. Baking the position into the content as well
+/// would apply it twice, and would leave a move with nothing absolute
+/// to rewrite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StampPlacement {
+    /// The `/StampId` the form carries. Zero is a legitimate id.
+    pub id: i32,
+    pub x: f64,
+    pub y: f64,
 }
 
 /// A font resource referenced by appended content. When `program` is

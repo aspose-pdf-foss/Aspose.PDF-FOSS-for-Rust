@@ -1,0 +1,5 @@
+THE NEGATIVE CONTROL FOR TRAP 1. An unknown token VOIDS THE WHOLE
+attribute — bold is NOT set. A reader that splits the value and matches each
+token independently sets bold here and fails this case. An unknown token ALONE
+would not catch that implementation, which is why this case pairs it with a
+known one.

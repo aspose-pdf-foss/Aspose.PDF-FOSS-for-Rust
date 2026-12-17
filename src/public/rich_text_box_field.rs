@@ -101,7 +101,7 @@ impl HasFieldBase for RichTextBoxField {
         // (0 left, 1 centred, 2 right) applied to the lines.
         let mut out = self.base.pdf_field_entries();
         if !self.rich_text_value.is_empty() {
-            out.push(("RV", Entry::Text(self.rich_text_value.clone())));
+            out.push(("RV", Entry::TextString(self.rich_text_value.clone())));
         }
         if !self.style.is_empty() {
             out.push(("DS", Entry::Text(self.style.clone())));

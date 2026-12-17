@@ -9,8 +9,9 @@
 //      pdf_writer_incremental).
 //   * DocumentInfo::add / remove / clear / clear_custom_data
 //     in-memory semantics.
-//   * NoInfoForUpdate rejection when set_title runs against
-//     a doc with no /Info indirect.
+//   * A document with no /Info GETS one when its info is set, as
+//     on the canonical.
+//   * Edits through Document::info_mut() persist.
 
 use std::path::PathBuf;
 
@@ -79,15 +80,17 @@ fn save_to_writer_clean_doc_is_verbatim() {
     assert_eq!(buf, original, "clean save_to_writer must be byte-verbatim");
 }
 
+/// A document that arrived without `/Info` can be given one: the
+/// canonical creates `/Info` when it is absent, measured. The title
+/// persists and reads back.
 #[test]
-fn set_title_on_doc_without_info_rejects_on_save() {
+fn set_title_on_doc_without_info_creates_it() {
     let mut doc = Document::open(fixture("metadata/without_info.pdf")).unwrap();
-    doc.set_title("Should Not Persist");
+    doc.set_title("Persists Now");
     let mut buf = Vec::new();
-    match doc.save_to_writer(&mut buf) {
-        Err(Error::NoInfoForUpdate) => {}
-        other => panic!("expected NoInfoForUpdate, got {other:?}"),
-    }
+    doc.save_to_writer(&mut buf).expect("an absent /Info is created, not refused");
+    let back = Document::from_bytes(buf).unwrap();
+    assert_eq!(back.info().title(), "Persists Now");
 }
 
 #[test]
@@ -128,21 +131,22 @@ fn is_predefined_key() {
     assert!(!DocumentInfo::is_predefined_key("Random"));
 }
 
+/// An edit through `info_mut()` reaches the file and reads back. A
+/// caller who sets a title through the info model and saves expects
+/// the title in the file, and the canonical persists every key,
+/// measured.
 #[test]
-fn info_mut_visible_to_reader_but_not_persisted() {
+fn info_mut_edits_persist() {
     let mut doc = Document::open(fixture("metadata/with_info.pdf")).unwrap();
-    doc.info_mut().set_title("In-memory only");
-    assert_eq!(doc.info().title(), "In-memory only");
+    doc.info_mut().set_title("Through the model");
+    assert_eq!(doc.info().title(), "Through the model");
 
-    // save without set_title → clean → verbatim, ignoring the
-    // in-memory mutation.
     let mut buf = Vec::new();
     doc.save_to_writer(&mut buf).unwrap();
     let original = std::fs::read(fixture("metadata/with_info.pdf")).unwrap();
-    assert_eq!(
-        buf, original,
-        "info_mut() mutations must not dirty the document"
-    );
+    assert_ne!(buf, original, "the edit must change the file");
+    let back = Document::from_bytes(buf).unwrap();
+    assert_eq!(back.info().title(), "Through the model", "and read back");
 }
 
 #[path = "../common/mod.rs"]

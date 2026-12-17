@@ -202,3 +202,36 @@ fn gap_dirty_round_trip() {
     expected.insert(5u32, new_int);
     check_roundtrip(&path, &dirty, &expected);
 }
+
+
+/// The `/Info` override: a document that had NO `/Info` can be given
+/// one. The plain writer copies `/Info` from the original trailer and
+/// so never could, while the canonical creates `/Info` when it is
+/// absent, measured.
+#[test]
+fn the_info_override_points_the_new_trailer_at_a_new_object() {
+    let original = fs::read(corpus_dir().join("add_object.pdf")).expect("fixture");
+    let original_text = String::from_utf8_lossy(&original).to_string();
+
+    // a fresh id past the original's table
+    let size = original_text
+        .rfind("/Size")
+        .and_then(|i| original_text[i + 5..].split_whitespace().next()?.parse::<u32>().ok())
+        .expect("/Size");
+    let info = DirtyObject {
+        id: size,
+        generation: 0,
+        value: Value::Dict(vec![(b"Author".to_vec(), lit_string("OVERRIDE"))]),
+    };
+    let out = pdf_writer_incremental::append_incremental_with_info(&original, &[info], size)
+        .expect("append with info");
+
+    let text = String::from_utf8_lossy(&out);
+    let last_trailer = &text[text.rfind("trailer").unwrap()..];
+    assert!(
+        last_trailer.contains(&format!("/Info {size} 0 R")),
+        "the NEW trailer names the new object: {last_trailer:.120}"
+    );
+    let dump = build_dump(&out);
+    assert!(dump.contains_key(&(size, 0)), "and the object is in the file");
+}

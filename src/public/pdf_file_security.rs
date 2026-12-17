@@ -72,7 +72,7 @@ impl PdfFileSecurity {
         if !self.input_file.is_empty() {
             std::fs::read(&self.input_file).ok()
         } else {
-            self.base.document.as_ref().map(|d| d.internal_bytes().to_vec())
+            self.base.document.as_ref().map(|d| d.stored_bytes().to_vec())
         }
     }
 
@@ -176,22 +176,25 @@ impl PdfFileSecurity {
 
     // ---- Change password ----
 
-    /// Change the document passwords, authenticating with
-    /// `owner_password` and re-encrypting under the new passwords.
+    /// Change the document passwords, keeping its permissions and
+    /// cipher. `owner_password` must be the owner password — the user
+    /// password opens the file but does not authorise this. False when
+    /// it is not, or the input is not encrypted.
     pub fn change_password(
         &mut self,
         owner_password: &str,
         new_user_password: &str,
         new_owner_password: &str,
     ) -> bool {
-        self.reencrypt(
-            owner_password,
-            new_user_password,
-            new_owner_password,
-            &DocumentPrivilege::allow_all(),
-            KeySize::x128,
-            Algorithm::AES,
-        )
+        let Some(bytes) = self.source_bytes() else {
+            return false;
+        };
+        let Ok(mut doc) = Document::from_bytes_with_password(bytes, owner_password) else {
+            return false;
+        };
+        doc.change_passwords(owner_password, new_user_password, new_owner_password).is_ok()
+            && !self.output_file.is_empty()
+            && doc.save_to(&self.output_file).is_ok()
     }
 
     /// `ChangePassword` with an explicit privilege + key size.
@@ -268,10 +271,15 @@ impl PdfFileSecurity {
         let Some(bytes) = self.source_bytes() else {
             return false;
         };
-        let Some(plain) = document_encrypt::decrypt(&bytes, owner_password.as_bytes()) else {
+        // The user password opens the file but does not authorise
+        // changing its security: the owner path alone decides.
+        let Ok(Some(unlocked)) = document_encrypt::unlock(&bytes, owner_password.as_bytes()) else {
             return false;
         };
-        let Ok(mut doc) = Document::from_bytes(plain) else {
+        if !unlocked.handler.is_owner_password(owner_password.as_bytes()) {
+            return false;
+        }
+        let Ok(mut doc) = Document::from_bytes(unlocked.plain) else {
             return false;
         };
         doc.encrypt_with_privilege(new_user, new_owner, privilege, to_crypto(key_size, cipher), true);

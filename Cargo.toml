@@ -1,6 +1,6 @@
 [package]
 name = "aspose-pdf-foss"
-version = "1.26.11"
+version = "1.26.12"
 edition = "2021"
 rust-version = "1.86"
 license = "MIT AND OFL-1.1"
@@ -84,6 +84,10 @@ name = "aes_cbc_test"
 path = "tests/internal/aes_cbc_test.rs"
 
 [[test]]
+name = "pkcs12_test"
+path = "tests/internal/pkcs12_test.rs"
+
+[[test]]
 name = "digest_test"
 path = "tests/internal/digest_test.rs"
 
@@ -128,6 +132,10 @@ name = "flate_test"
 path = "tests/internal/flate_test.rs"
 
 [[test]]
+name = "content_text_replace_test"
+path = "tests/internal/content_text_replace_test.rs"
+
+[[test]]
 name = "content_stream_test"
 path = "tests/internal/content_stream_test.rs"
 
@@ -144,12 +152,32 @@ name = "encoding_test"
 path = "tests/internal/encoding_test.rs"
 
 [[test]]
+name = "stamp_block_test"
+path = "tests/internal/stamp_block_test.rs"
+
+[[test]]
 name = "standard14_outlines_test"
 path = "tests/internal/standard14_outlines_test.rs"
 
 [[test]]
 name = "trailer_test"
 path = "tests/internal/trailer_test.rs"
+
+[[test]]
+name = "code128_test"
+path = "tests/internal/code128_test.rs"
+
+[[test]]
+name = "bookmark_export_test"
+path = "tests/internal/bookmark_export_test.rs"
+
+[[test]]
+name = "xfdf_import_test"
+path = "tests/internal/xfdf_import_test.rs"
+
+[[test]]
+name = "xfdf_test"
+path = "tests/internal/xfdf_test.rs"
 
 [[test]]
 name = "xref_test"
@@ -174,6 +202,10 @@ path = "tests/internal/png_decoder_test.rs"
 [[test]]
 name = "tiff_decoder_test"
 path = "tests/internal/tiff_decoder_test.rs"
+
+[[test]]
+name = "page_transform_test"
+path = "tests/internal/page_transform_test.rs"
 
 [[test]]
 name = "pages_tree_test"
@@ -572,3 +604,71 @@ path = "tests/public/measure_number_format_test.rs"
 [[test]]
 name = "date_time_test"
 path = "tests/public/date_time_test.rs"
+
+[[test]]
+name = "bookmark_import_facade_test"
+path = "tests/public/bookmark_import_facade_test.rs"
+
+[[test]]
+name = "form_field_copy_test"
+path = "tests/public/form_field_copy_test.rs"
+
+[[test]]
+name = "signature_remove_test"
+path = "tests/public/signature_remove_test.rs"
+
+[[test]]
+name = "removal_compact_test"
+path = "tests/public/removal_compact_test.rs"
+
+[[test]]
+name = "removal_paths_test"
+path = "tests/public/removal_paths_test.rs"
+
+[[test]]
+name = "signature_embed_test"
+path = "tests/public/signature_embed_test.rs"
+
+[[test]]
+name = "signature_verify_test"
+path = "tests/public/signature_verify_test.rs"
+
+[[test]]
+name = "signature_target_test"
+path = "tests/public/signature_target_test.rs"
+
+[[test]]
+name = "signature_certificate_test"
+path = "tests/public/signature_certificate_test.rs"
+
+[[test]]
+name = "signature_hierarchy_test"
+path = "tests/public/signature_hierarchy_test.rs"
+
+[[test]]
+name = "form_families_test"
+path = "tests/public/form_families_test.rs"
+
+[[test]]
+name = "text_string_test"
+path = "tests/public/text_string_test.rs"
+
+[[test]]
+name = "annotation_load_test"
+path = "tests/public/annotation_load_test.rs"
+
+[[test]]
+name = "signature_appearance_test"
+path = "tests/public/signature_appearance_test.rs"
+
+[[test]]
+name = "bookmark_edit_test"
+path = "tests/public/bookmark_edit_test.rs"
+
+[[test]]
+name = "action_destination_test"
+path = "tests/public/action_destination_test.rs"
+
+[[test]]
+name = "examples_run_test"
+path = "tests/public/examples_run_test.rs"

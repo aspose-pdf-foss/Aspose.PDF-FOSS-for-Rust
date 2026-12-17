@@ -1,0 +1,19 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <f href="numbers.pdf" />
+  <ids original="0123456789ABCDEF0123456789ABCDEF" modified="FEDCBA9876543210FEDCBA9876543210" />
+  <annots>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a1" rect="10.5,20.25,100.333333,200" creationdate="D:20261116100000+01'00'">
+      <contents>fractional rect</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a2" rect="10,10,20,20" creationdate="D:20261116100000+01'00'" opacity="0.333333333333333">
+      <contents>one third</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a3" rect="30,10,40,20" creationdate="D:20261116100000+01'00'" opacity="1">
+      <contents>fully opaque</contents>
+    </square>
+    <square page="0" date="D:20261116103000+01'00'" flags="print" name="a4" rect="50,10,60,20" creationdate="D:20261116100000+01'00'" opacity="0">
+      <contents>fully transparent</contents>
+    </square>
+  </annots>
+</xfdf>

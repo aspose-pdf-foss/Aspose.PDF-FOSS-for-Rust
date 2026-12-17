@@ -1,0 +1,1 @@
+Order-independent: the writer emits `italic bold`, this is the other order and must behave the same.

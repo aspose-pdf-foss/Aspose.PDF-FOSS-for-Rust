@@ -674,13 +674,24 @@ fn field_flags_reach_the_file() {
     assert!(multiline.contains("/Ff 4096"), "multiline, got: {}",
             flag_of(&multiline));
 
-    // A radio group is bit 16 → 32768.
+    // A new radio group is Radio 16 | NoToggleToOff 15 → 49152, the
+    // reference implementation's default.
     let radio = saved(|doc| {
         let mut rb = RadioButtonField::new(doc);
         rb.set_partial_name("colour".into());
         doc.form_mut().add_at(Box::new(rb), 1);
     });
-    assert!(radio.contains("/Ff 32768"), "radio, got: {}", flag_of(&radio));
+    assert!(radio.contains("/Ff 49152"), "radio, got: {}", flag_of(&radio));
+
+    // A group whose answer can be cleared is bit 16 alone → 32768.
+    let clearable = saved(|doc| {
+        let mut rb = RadioButtonField::new(doc);
+        rb.set_partial_name("colour".into());
+        rb.set_no_toggle_to_off(false);
+        doc.form_mut().add_at(Box::new(rb), 1);
+    });
+    assert!(clearable.contains("/Ff 32768"), "clearable radio, got: {}",
+            flag_of(&clearable));
 
     // A password box is bit 14 → 8192.
     let password = saved(|doc| {

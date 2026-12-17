@@ -1,0 +1,3 @@
+DIVERGENCE (trap 9) AND THE NEGATIVE CONTROL FOR IT. Exactly ONE
+distinct reference value, so the canonical drops it: `Caf`. A correct reader
+decodes it. A reader that copies the defect fails this case.

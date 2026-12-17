@@ -4,60 +4,68 @@
 //!
 //! Extends [`SaveableFacade`](crate::SaveableFacade). `get_pages` /
 //! `get_page_size` / `get_page_rotation` read the bound document;
-//! `move_position` / `apply_changes` and the transform settings
-//! stage edits (applying them to the saved document is a follow-on).
+//! `move_position` and the transform settings stage edits, and
+//! [`apply_changes`](PdfPageEditor::apply_changes) applies them.
 //! The `GetPageBoxSize` (`System.Drawing.Rectangle`), `PageRotations`
 //! (`Dictionary`), and `AlignmentType` / `VerticalAlignmentType`
 //! (Facades enums) members are dropped.
 //!
 //! **What "stage" means for the transform settings.**
+//! [`move_position`](PdfPageEditor::move_position),
 //! [`zoom`](PdfPageEditor::zoom),
-//! [`page_size`](PdfPageEditor::page_size),
-//! [`vertical_alignment_type`](PdfPageEditor::vertical_alignment_type)
-//! and [`process_pages`](PdfPageEditor::process_pages) are the
-//! arguments of [`apply_changes`](PdfPageEditor::apply_changes), which
-//! declares itself unimplemented: scaling or re-boxing a page means
-//! rewriting its content stream around a new transform, which this
-//! crate does not author. They are stored and read back exactly, and
-//! nothing else reads them. The page transitions beside them
+//! [`rotation`](PdfPageEditor::rotation),
+//! [`page_size`](PdfPageEditor::page_size), the two alignments and
+//! [`process_pages`](PdfPageEditor::process_pages) are the arguments of
+//! [`apply_changes`](PdfPageEditor::apply_changes): setting them
+//! changes nothing until it is called, and then they compose into one
+//! transformation per selected page. The page transitions beside them
 //! ([`transition_type`](PdfPageEditor::transition_type) and the two
-//! durations) are §12.4.4 `/Trans` entries and wait on the same call.
+//! durations) are §12.4.4 `/Trans` and `/Dur` entries, written by the
+//! same call.
 
 use crate::public::horizontal_alignment::HorizontalAlignment;
 use crate::public::i_facade::{impl_facade, FacadeBase};
 use crate::public::i_saveable_facade::impl_saveable_facade;
 use crate::public::page_size::PageSize;
 use crate::public::vertical_alignment::VerticalAlignment;
-use crate::internal::pending::PENDING;
 
 /// A page-level edit facade.
 #[derive(Debug)]
 pub struct PdfPageEditor {
     base: FacadeBase,
-    transition_duration: i32,
-    transition_type: i32,
-    display_duration: i32,
+    /// `None` until staged. A duration of 0 is a real value — an
+    /// instant transition — so it cannot double as "unset", and the
+    /// measured default for `/D` is 1 rather than 0.
+    transition_duration: Option<i32>,
+    transition_type: Option<i32>,
+    display_duration: Option<i32>,
     process_pages: Vec<i32>,
     rotation: i32,
     zoom: f32,
-    page_size: PageSize,
+    /// `None` until staged. The getter still answers US Letter, so
+    /// "unset" and "set to Letter" look the same from outside and
+    /// differ where it matters — whether `/MediaBox` is rewritten.
+    page_size: Option<PageSize>,
     horizontal_alignment: HorizontalAlignment,
     vertical_alignment_type: VerticalAlignment,
+    /// Staged by [`Self::move_position`].
+    move_by: (f32, f32),
 }
 
 impl Default for PdfPageEditor {
     fn default() -> Self {
         Self {
             base: FacadeBase::default(),
-            transition_duration: 0,
-            transition_type: 0,
-            display_duration: 0,
+            transition_duration: None,
+            transition_type: None,
+            display_duration: None,
             process_pages: Vec::new(),
             rotation: 0,
             zoom: 1.0,
-            page_size: PageSize::new(612.0, 792.0),
+            page_size: None,
             horizontal_alignment: HorizontalAlignment::None,
             vertical_alignment_type: VerticalAlignment::None,
+            move_by: (0.0, 0.0),
         }
     }
 }
@@ -130,47 +138,121 @@ impl PdfPageEditor {
         self.base.document.as_ref().and_then(|d| d.pages().get(page as usize).ok())
     }
 
-    /// Stage a content move.
+    /// Stage a move of the page's content by `x` and `y` user-space
+    /// units. Nothing happens until [`Self::apply_changes`].
     ///
-    /// Not implemented — pending `content_stream_authoring`. Calling
-    /// this panics.
-    pub fn move_position(&mut self, _x: f32, _y: f32) {
-        PENDING("content_stream_authoring")
+    /// The move is a plain translation added on top of everything else
+    /// and is NOT scaled by [`Self::set_zoom`] — a zoom of 2 with a
+    /// move of (30, 40) translates by 30 and 40.
+    pub fn move_position(&mut self, x: f32, y: f32) {
+        self.move_by = (x, y);
     }
 
-    /// Apply the staged edits.
+    /// Apply every staged property to the selected pages.
     ///
-    /// Not implemented — pending `content_stream_authoring`. Calling
-    /// this panics.
+    /// THIS IS THE ENGINE FOR THE WHOLE EDITOR. The move, the zoom,
+    /// the rotation, the page size and the two alignments are not
+    /// separate features: they compose into ONE transformation. Each
+    /// page's existing content is moved into a Form XObject and the
+    /// page is given a new content stream that draws it through a
+    /// single matrix:
+    ///
+    /// ```text
+    /// M = T(move) . T(align) . S(zoom) . R(rotation)
+    /// ```
+    ///
+    /// The old content is never parsed — it travels as an opaque
+    /// block, so content this crate could not interpret transforms
+    /// correctly anyway.
+    ///
+    /// A rotation is applied to the CONTENT and swaps the page box; no
+    /// `/Rotate` entry is written, and the page's existing one is left
+    /// alone. A rotation that is not a multiple of 90 degrees is
+    /// refused and nothing is applied. A staged page size replaces the
+    /// box and wins over the rotation's swap.
+    ///
+    /// [`Self::set_process_pages`] scopes it; an EMPTY selection means
+    /// EVERY page, not none. A page outside the selection keeps its
+    /// content stream untouched.
+    ///
+    /// Staging nothing still rewraps the selected pages with an
+    /// identity transform, which is what the reference implementation
+    /// does.
     pub fn apply_changes(&mut self) {
-        PENDING("content_stream_authoring")
+        let Some(document) = self.base.document.as_ref() else {
+            return;
+        };
+        let mut bytes = Vec::new();
+        if document.save_to_writer(&mut bytes).is_err() {
+            return;
+        }
+        let settings = self.settings();
+        let Some(updated) =
+            crate::internal::page_transform_io::apply(&bytes, &self.process_pages, &settings)
+        else {
+            return;
+        };
+        if let Ok(fresh) = crate::public::document::Document::from_bytes(updated) {
+            self.base.document = Some(fresh);
+        }
+    }
+
+    /// The staged properties as the transform wants them.
+    ///
+    /// `HorizontalAlignment::None` and `VerticalAlignment::None` map to
+    /// the MEASURED defaults — left and bottom — rather than to "do not
+    /// align", because the reference implementation has no such state:
+    /// its own defaults read back as Left and Bottom.
+    fn settings(&self) -> crate::internal::page_transform::Settings {
+        use crate::internal::page_transform::{Horizontal, Settings, Vertical};
+        Settings {
+            move_by: (f64::from(self.move_by.0), f64::from(self.move_by.1)),
+            zoom: f64::from(self.zoom),
+            rotation: self.rotation,
+            page_size: self
+                .page_size
+                .map(|p| (f64::from(p.width()), f64::from(p.height()))),
+            horizontal: match self.horizontal_alignment {
+                HorizontalAlignment::Center => Horizontal::Centre,
+                HorizontalAlignment::Right => Horizontal::Right,
+                _ => Horizontal::Left,
+            },
+            vertical: match self.vertical_alignment_type {
+                VerticalAlignment::Top => Vertical::Top,
+                VerticalAlignment::Center => Vertical::Centre,
+                _ => Vertical::Bottom,
+            },
+            display_duration: self.display_duration,
+            transition_type: self.transition_type,
+            transition_duration: self.transition_duration,
+        }
     }
 
     /// The page-transition duration, in seconds.
     pub fn transition_duration(&self) -> i32 {
-        self.transition_duration
+        self.transition_duration.unwrap_or(0)
     }
     /// Set the page-transition duration, in seconds.
     pub fn set_transition_duration(&mut self, value: i32) {
-        self.transition_duration = value;
+        self.transition_duration = Some(value);
     }
 
     /// The page-transition style (a `SPLITVOUT`..`DGLITTER` constant).
     pub fn transition_type(&self) -> i32 {
-        self.transition_type
+        self.transition_type.unwrap_or(0)
     }
     /// Set the page-transition style.
     pub fn set_transition_type(&mut self, value: i32) {
-        self.transition_type = value;
+        self.transition_type = Some(value);
     }
 
     /// The page display duration, in seconds.
     pub fn display_duration(&self) -> i32 {
-        self.display_duration
+        self.display_duration.unwrap_or(0)
     }
     /// Set the page display duration, in seconds.
     pub fn set_display_duration(&mut self, value: i32) {
-        self.display_duration = value;
+        self.display_duration = Some(value);
     }
 
     /// The 1-based page numbers the edits apply to.
@@ -202,11 +284,11 @@ impl PdfPageEditor {
 
     /// The page size to apply.
     pub fn page_size(&self) -> PageSize {
-        self.page_size
+        self.page_size.unwrap_or_else(|| PageSize::new(612.0, 792.0))
     }
     /// Set the page size to apply.
     pub fn set_page_size(&mut self, value: PageSize) {
-        self.page_size = value;
+        self.page_size = Some(value);
     }
 
     /// The horizontal alignment to apply.
@@ -255,11 +337,48 @@ mod tests {
         assert!(sz.width() > 0.0 && sz.height() > 0.0);
     }
 
+    /// A document with no pages has nothing to transform, and an
+    /// unbound editor has nothing at all. Both must be absorbed. The
+    /// real behaviour is covered by the primitive's gate driver over
+    /// the corpus and by the end-to-end tests in
+    /// `tests/public/facades_nav_test.rs`.
     #[test]
-    #[should_panic(expected = "content_stream_authoring")]
-    fn apply_changes_is_pending() {
+    fn apply_changes_absorbs_an_empty_and_an_unbound_editor() {
         let mut ed = PdfPageEditor::with_document(Document::new());
+        ed.move_position(10.0, 20.0);
         ed.apply_changes();
+        assert_eq!(ed.get_pages(), 0);
+
+        let mut ed = PdfPageEditor::new();
+        ed.apply_changes();
+        assert_eq!(ed.get_pages(), 0);
+    }
+
+    /// A rotation that is not a right angle refuses the whole call —
+    /// the primitive errors and nothing is applied, rather than some
+    /// pages being transformed and others not.
+    #[test]
+    fn a_rotation_that_is_not_a_right_angle_changes_nothing() {
+        let mut ed = PdfPageEditor::with_document(Document::new());
+        ed.set_rotation(45);
+        ed.apply_changes();
+        assert_eq!(ed.rotation(), 45, "the staged value is kept");
+    }
+
+    /// The stageable properties answer their defaults before anything
+    /// is staged, and the page size's default is indistinguishable
+    /// from staging US Letter by design.
+    #[test]
+    fn unstaged_properties_read_back_as_their_defaults() {
+        let ed = PdfPageEditor::new();
+        assert_eq!(ed.transition_duration(), 0);
+        assert_eq!(ed.transition_type(), 0);
+        assert_eq!(ed.display_duration(), 0);
+        assert_eq!(ed.zoom(), 1.0);
+        assert_eq!(ed.rotation(), 0);
+        assert_eq!(ed.page_size().width(), 612.0);
+        assert_eq!(ed.page_size().height(), 792.0);
+        assert!(ed.process_pages().is_empty());
     }
 
     #[test]

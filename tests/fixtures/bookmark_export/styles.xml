@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="ISO8859-1"?>
+<Bookmark>
+  <Title Style="italic" Color="0 0 0" Page="1 Fit" Action="GoTo">Italic only</Title>
+  <Title Style="bold" Color="0 0 0" Page="1 Fit" Action="GoTo">Bold only</Title>
+  <Title Style="italic bold" Color="0 0 0" Page="2 Fit" Action="GoTo">Bold and italic</Title>
+  <Title Color="0 0 0" Page="3 Fit" Action="GoTo">Neither</Title>
+</Bookmark>

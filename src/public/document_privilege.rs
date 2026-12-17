@@ -35,20 +35,24 @@ impl DocumentPrivilege {
         Self::default()
     }
 
-    /// Whether high-resolution printing is allowed.
+    /// Whether printing is allowed — at full quality unless
+    /// [`allow_degraded_printing`](Self::allow_degraded_printing)
+    /// limits it.
     pub fn allow_print(&self) -> bool {
         self.allow_print
     }
-    /// Set whether high-resolution printing is allowed.
+    /// Set whether printing is allowed.
     pub fn set_allow_print(&mut self, value: bool) {
         self.allow_print = value;
     }
 
-    /// Whether low-resolution (degraded) printing is allowed.
+    /// Whether printing, when [`allow_print`](Self::allow_print)
+    /// allows it, is limited to low (degraded) quality. On its own it
+    /// grants no printing.
     pub fn allow_degraded_printing(&self) -> bool {
         self.allow_degraded_printing
     }
-    /// Set whether low-resolution (degraded) printing is allowed.
+    /// Set whether printing is limited to degraded quality.
     pub fn set_allow_degraded_printing(&mut self, value: bool) {
         self.allow_degraded_printing = value;
     }
@@ -135,9 +139,11 @@ impl DocumentPrivilege {
         self.copy_allow_level = value;
     }
 
-    /// Preset: allow low-resolution (degraded) printing only.
+    /// Preset: allow printing at low (degraded) quality only — printing
+    /// allowed and limited.
     pub fn degraded_printing() -> DocumentPrivilege {
         let mut p = DocumentPrivilege::new();
+        p.allow_print = true;
         p.allow_degraded_printing = true;
         p.print_allow_level = 1;
         p
@@ -195,11 +201,12 @@ impl DocumentPrivilege {
         p
     }
 
-    /// Preset: grant every permission at the maximum level.
+    /// Preset: grant every permission at the maximum level — printing
+    /// at full quality, so not limited to degraded printing.
     pub fn allow_all() -> DocumentPrivilege {
         DocumentPrivilege {
             allow_print: true,
-            allow_degraded_printing: true,
+            allow_degraded_printing: false,
             allow_modify_contents: true,
             allow_copy: true,
             allow_modify_annotations: true,

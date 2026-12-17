@@ -120,7 +120,7 @@ impl HasBase for MovieAnnotation {
         // clip's first frame.
         let mut out = Vec::new();
         if !self.title.is_empty() {
-            out.push(("T", Entry::Text(self.title.clone())));
+            out.push(("T", Entry::TextString(self.title.clone())));
         }
         let mut movie: Vec<(&'static str, Entry)> = Vec::new();
         if !self.file.name().is_empty() {

@@ -1,0 +1,4 @@
+# canonical: refuses — ArgumentException: Private key is not available.
+# a PFX with no key bag
+password|pass123
+expect|refused|no_private_key

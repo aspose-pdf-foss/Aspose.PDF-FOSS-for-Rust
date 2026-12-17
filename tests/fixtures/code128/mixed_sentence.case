@@ -1,0 +1,18 @@
+# Hand-authored corpus for the code128 freeze gate.
+# Two-oracle agreement, both at authoring time:
+#   * Aspose.PDF for .NET 26.4.0, TextBoxField.AddBarcode — the element
+#     widths read back out of the appearance stream it draws.
+#   * A closed-form encoder computed from code128.yaml alone: its table,
+#     the starting-set rule, the two switch thresholds and the weighted
+#     modulo-103 checksum.
+# This file was written only because the two agreed element for element.
+#
+# `data_hex` is the input as UTF-8 hex, so nothing here needs quoting —
+# the corpus includes a space, a backslash, parentheses and a '#'.
+
+# input: 'Hello, World!'
+# 13 data-and-switch symbols: 97 elements, 178 modules
+op encode
+data_hex 48656c6c6f2c20576f726c6421
+expected_symbols 104 40 69 76 76 79 12 0 55 79 82 76 68 1 76
+expected_elements 2 1 1 2 1 4 2 3 1 1 1 3 1 1 2 2 1 4 2 2 1 1 1 4 2 2 1 1 1 4 1 3 4 1 1 1 1 1 2 2 3 2 2 1 2 2 2 2 3 1 1 3 2 1 1 3 4 1 1 1 1 2 1 2 4 1 2 2 1 1 1 4 1 4 1 2 2 1 2 2 2 1 2 2 2 2 1 1 1 4 2 3 3 1 1 1 2

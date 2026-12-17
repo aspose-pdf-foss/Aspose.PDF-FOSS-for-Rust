@@ -86,6 +86,11 @@ impl OutlineCollection {
         outlines::is_dirty(&self.0)
     }
 
+    /// Whether an item was removed since load.
+    pub(crate) fn has_removed(&self) -> bool {
+        outlines::has_removed(&self.0)
+    }
+
     /// Reset the dirty flag (after building a freshly loaded tree).
     pub(crate) fn clear_dirty(&self) {
         outlines::clear_dirty(&self.0);

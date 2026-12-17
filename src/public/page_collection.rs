@@ -41,6 +41,16 @@ pub struct PageCollection {
     /// objects as an incremental update. An untouched collection resaves
     /// the page tree verbatim.
     dirty: Rc<Cell<bool>>,
+    /// Whether a page was REMOVED. A removed page's objects — its
+    /// content, its annotations, its images — stay in the file unless
+    /// the save rewrites by reachability; measured. Kept apart from
+    /// `dirty` because adding a page is served by an append.
+    removed: Rc<Cell<bool>>,
+    /// The OBJECT IDS of the pages removed, for severing. A deleted
+    /// page stays in the file through any bookmark, named destination
+    /// or link that still targets it, unless those references are
+    /// nulled before compaction — measured.
+    removed_ids: Rc<RefCell<Vec<u32>>>,
 }
 
 impl PartialEq for PageCollection {
@@ -60,6 +70,8 @@ impl PageCollection {
             doc_bytes,
             edits,
             dirty: Rc::new(Cell::new(false)),
+            removed: Rc::new(Cell::new(false)),
+            removed_ids: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -141,7 +153,8 @@ impl PageCollection {
         {
             let mut pages = self.pages.borrow_mut();
             if index >= 1 && index <= pages.len() {
-                pages.remove(index - 1);
+                let gone = pages.remove(index - 1);
+                self.note_removed(&gone);
             }
         }
         self.renumber();
@@ -160,7 +173,8 @@ impl PageCollection {
             sorted.dedup();
             for &idx in sorted.iter().rev() {
                 if idx <= pages.len() {
-                    pages.remove(idx - 1);
+                    let gone = pages.remove(idx - 1);
+                    self.note_removed(&gone);
                 }
             }
         }
@@ -171,11 +185,34 @@ impl PageCollection {
     /// Delete every page. Mirrors the canonical `PageCollection.Delete()`
     /// (and the `ICollection<Page>.Clear` alias).
     pub fn delete_all(&self) {
-        self.pages.borrow_mut().clear();
+        let gone: Vec<Page> = self.pages.borrow_mut().drain(..).collect();
+        for page in &gone {
+            self.note_removed(page);
+        }
         self.dirty.set(true);
     }
 
+    fn note_removed(&self, page: &Page) {
+        self.removed.set(true);
+        let id = page.leaf_id();
+        // 0 is a page added in this session and never written: there is
+        // nothing in the file to sever.
+        if id != 0 {
+            self.removed_ids.borrow_mut().push(id);
+        }
+    }
+
+    /// The object ids of pages removed since load.
+    pub(crate) fn removed_ids(&self) -> Vec<u32> {
+        self.removed_ids.borrow().clone()
+    }
+
     // ---- save-through plumbing (crate-internal) ----------------------
+
+    /// Whether a page was removed since load — see the field.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed.get()
+    }
 
     /// Whether any mutator ran since load / last save.
     pub(crate) fn is_dirty(&self) -> bool {

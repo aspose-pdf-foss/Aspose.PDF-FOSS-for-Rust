@@ -55,3 +55,13 @@
 *.expected  binary
 *.case      binary
 *.xmp       binary
+
+# The bookmark_export gate's sidecars are XML and HTML, and the gate
+# compares them byte-for-byte like every other sidecar — so the same
+# \n -> \r\n hazard applies and the same protection is needed. Scoped
+# to the fixture tree rather than matched on the extension alone: a
+# future .xml or .html elsewhere in the repo (a docs page, say) should
+# stay ordinary text.
+tests/fixtures/**/*.xml   binary
+tests/fixtures/**/*.html  binary
+tests/fixtures/**/*.xfdf  binary

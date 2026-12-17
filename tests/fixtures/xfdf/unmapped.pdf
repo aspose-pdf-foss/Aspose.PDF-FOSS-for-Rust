@@ -1,0 +1,46 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] >>
+endobj
+4 0 obj
+<< /Type /Annot /Subtype /Link /Rect [50 700 200 720] /P 3 0 R /NM (a1) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /F 4 /A << /Type /Action /S /URI /URI (https://example.org/) >> >>
+endobj
+5 0 obj
+<< /Type /Annot /Subtype /Movie /Rect [50 650 200 670] /P 3 0 R /NM (a2) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (M) /F 4 >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Screen /Rect [50 600 200 620] /P 3 0 R /NM (a3) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (S) /F 4 >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Watermark /Rect [50 550 200 570] /P 3 0 R /NM (a4) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (W) /F 4 >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Popup /Rect [250 550 450 650] /P 3 0 R /NM (a5) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /F 4 >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Square /Rect [50 500 200 520] /P 3 0 R /NM (a6) /M (D:20261116103000+01'00') /CreationDate (D:20261116100000+01'00') /T (Olga) /Contents (the only survivor) /F 4 >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000255 00000 n 
+0000000478 00000 n 
+0000000650 00000 n 
+0000000823 00000 n 
+0000000999 00000 n 
+0000001165 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R /ID [<0123456789ABCDEF0123456789ABCDEF> <FEDCBA9876543210FEDCBA9876543210>] >>
+startxref
+1371
+%%EOF

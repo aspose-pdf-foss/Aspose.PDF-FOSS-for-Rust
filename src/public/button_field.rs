@@ -162,13 +162,13 @@ impl HasFieldBase for ButtonField {
         // caption and the default layout needs no /MK at all.
         let mut mk: Vec<(&'static str, Entry)> = Vec::new();
         if !self.normal_caption.is_empty() {
-            mk.push(("CA", Entry::Text(self.normal_caption.clone())));
+            mk.push(("CA", Entry::TextString(self.normal_caption.clone())));
         }
         if !self.rollover_caption.is_empty() {
-            mk.push(("RC", Entry::Text(self.rollover_caption.clone())));
+            mk.push(("RC", Entry::TextString(self.rollover_caption.clone())));
         }
         if !self.alternate_caption.is_empty() {
-            mk.push(("AC", Entry::Text(self.alternate_caption.clone())));
+            mk.push(("AC", Entry::TextString(self.alternate_caption.clone())));
         }
         if self.ic_position != IconCaptionPosition::NoIcon {
             mk.push(("TP", Entry::Int(self.ic_position as i64)));

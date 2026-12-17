@@ -17,8 +17,10 @@
 //! alignment always answers `false`: the format has no field entry for
 //! it.
 //!
-//! The five `CopyField` overloads still report `PENDING`, each with the
-//! structural reason spelled out where it is declared.
+//! The five `CopyField` overloads copy a field — within this document
+//! under a new name, or from another file — onto a page and, where
+//! given, at a position; each states what it carries and what it
+//! refuses where it is declared.
 //!
 //! The `Stream` constructors and the `SrcStream` / `DestStream`
 //! properties are dropped (no public Stream-handle surface).
@@ -54,7 +56,6 @@ use crate::public::signature_field::SignatureField;
 use crate::public::submit_form_flag::SubmitFormFlag;
 use crate::public::text_box_field::TextBoxField;
 use std::path::Path;
-use crate::internal::pending::PENDING;
 
 /// A facade for adding / removing / configuring form fields.
 pub struct FormEditor {
@@ -506,90 +507,137 @@ impl FormEditor {
     pub fn reset_inner_facade(&mut self) {
         self.facade.reset();
     }
-    /// Copy an inner field.
+    /// Copy a field of this document to a page.
     ///
-    /// Not implemented — pending `form_field_configuration`. Calling
-    /// this panics.
+    /// The copy carries the source's type and typed state — a choice
+    /// field's `/Opt`, a button's `/MK`, and any action verbatim — and
+    /// becomes a field in its own right rather than a kid of the
+    /// source's parent. Applied when the document is saved.
     ///
-    /// What it waits on, precisely: copying a field means producing a
-    /// second field of the same concrete type, and the editor holds
-    /// only a `&dyn Field`. There is no downcast here, and the trait
-    /// object cannot be cloned either — a field owns a boxed
-    /// [`PdfAction`](crate::PdfAction), itself a trait object, so a
-    /// clone hook on the field would need one on every action type
-    /// under it. Reading the source field's entries is not enough: a
-    /// choice field's options and a button's mark are typed state, and
-    /// a copy that silently dropped them would be worse than none.
-    pub fn copy_inner_field(&mut self, _field_name: &str, _new_name: &str, _page_num: i32) {
-        PENDING("form_field_configuration")
+    /// WITH NO POSITION THE COPY KEEPS THE SOURCE'S RECTANGLE, so
+    /// copying to the source's own page stacks the two. That is the
+    /// canonical's behaviour and is reproduced deliberately; use
+    /// [`copy_inner_field_at`](Self::copy_inner_field_at) to place it.
+    ///
+    /// # Refusals, reported from the save
+    ///
+    /// The members return nothing, so a refusal surfaces when the
+    /// document is saved: no such field, a page past the end, or a
+    /// `new_name` equal to the source's own name.
+    ///
+    /// **That last one is a declared divergence.** Measured, the
+    /// canonical ends up with the original GONE and a single field
+    /// named `<name>1` — a copy operation that loses what it copied.
+    /// This refuses instead.
+    pub fn copy_inner_field(&mut self, field_name: &str, new_name: &str, page_num: i32) {
+        self.stage_copy(None, field_name, Some(new_name), page_num, None);
     }
-    /// Copy an inner field with an offset.
+
+    /// Copy a field of this document to a page, at a given position.
     ///
-    /// Not implemented — pending `form_field_configuration`. Calling
-    /// this panics.
+    /// `abscissa` and `ordinate` are the copy's **lower-left corner**,
+    /// with the source's width and height carried over — NOT an
+    /// offset from the source. Measured: a source at
+    /// `(50,700)-(250,720)` copied with `(0, 0)` lands at
+    /// `(0,0)-(200,20)`.
     ///
-    /// What it waits on, precisely: copying a field means producing a
-    /// second field of the same concrete type, and the editor holds
-    /// only a `&dyn Field`. There is no downcast here, and the trait
-    /// object cannot be cloned either — a field owns a boxed
-    /// [`PdfAction`](crate::PdfAction), itself a trait object, so a
-    /// clone hook on the field would need one on every action type
-    /// under it. Reading the source field's entries is not enough: a
-    /// choice field's options and a button's mark are typed state, and
-    /// a copy that silently dropped them would be worse than none.
-    pub fn copy_inner_field_with_offset(&mut self, _field_name: &str, _new_name: &str, _page_num: i32, _offset_x: f32, _offset_y: f32) {
-        PENDING("form_field_configuration")
+    /// This member was first published as `copy_inner_field_with_offset`
+    /// with `offset_x` / `offset_y` parameters, which named an
+    /// operation the canonical does not have. The catalogue was right
+    /// all along — its parameters are `abscissa` and `ordinate` — and
+    /// neither the surface audit, which matches by name prefix, nor
+    /// the fidelity check, which only looks for the member, could see
+    /// the difference.
+    pub fn copy_inner_field_at(
+        &mut self,
+        field_name: &str,
+        new_name: &str,
+        page_num: i32,
+        abscissa: f32,
+        ordinate: f32,
+    ) {
+        self.stage_copy(None, field_name, Some(new_name), page_num, Some((abscissa, ordinate)));
     }
-    /// Copy an outer field.
+
+    /// Copy a field from ANOTHER DOCUMENT into this one's first page.
     ///
-    /// Not implemented — pending `form_field_configuration`. Calling
-    /// this panics.
+    /// `src_file_name` is a path to the source PDF. **There is no
+    /// rename in this family**: the field arrives under the name it
+    /// has in that file.
     ///
-    /// What it waits on, precisely: copying a field means producing a
-    /// second field of the same concrete type, and the editor holds
-    /// only a `&dyn Field`. There is no downcast here, and the trait
-    /// object cannot be cloned either — a field owns a boxed
-    /// [`PdfAction`](crate::PdfAction), itself a trait object, so a
-    /// clone hook on the field would need one on every action type
-    /// under it. Reading the source field's entries is not enough: a
-    /// choice field's options and a button's mark are typed state, and
-    /// a copy that silently dropped them would be worse than none.
-    pub fn copy_outer_field(&mut self, _field_name: &str, _new_name: &str) {
-        PENDING("form_field_configuration")
+    /// This member was first published as
+    /// `copy_outer_field(field_name, new_name)`, which is a different
+    /// operation entirely — it read the first parameter as a field in
+    /// this document and the second as a new name. "Outer" means
+    /// *from another file*.
+    pub fn copy_outer_field(&mut self, src_file_name: &str, field_name: &str) {
+        self.stage_outer(src_file_name, field_name, 1, None);
     }
-    /// Copy an outer field to a page.
+
+    /// Copy a field from another document onto a given page.
     ///
-    /// Not implemented — pending `form_field_configuration`. Calling
-    /// this panics.
-    ///
-    /// What it waits on, precisely: copying a field means producing a
-    /// second field of the same concrete type, and the editor holds
-    /// only a `&dyn Field`. There is no downcast here, and the trait
-    /// object cannot be cloned either — a field owns a boxed
-    /// [`PdfAction`](crate::PdfAction), itself a trait object, so a
-    /// clone hook on the field would need one on every action type
-    /// under it. Reading the source field's entries is not enough: a
-    /// choice field's options and a button's mark are typed state, and
-    /// a copy that silently dropped them would be worse than none.
-    pub fn copy_outer_field_to_page(&mut self, _field_name: &str, _new_name: &str, _page_num: i32) {
-        PENDING("form_field_configuration")
+    /// As [`copy_outer_field`](Self::copy_outer_field); the copy keeps
+    /// the source's rectangle.
+    pub fn copy_outer_field_to_page(
+        &mut self,
+        src_file_name: &str,
+        field_name: &str,
+        page_num: i32,
+    ) {
+        self.stage_outer(src_file_name, field_name, page_num, None);
     }
-    /// Copy an outer field to a page with an offset.
+
+    /// Copy a field from another document onto a page, at a given
+    /// position.
     ///
-    /// Not implemented — pending `form_field_configuration`. Calling
-    /// this panics.
+    /// `abscissa` and `ordinate` are the copy's lower-left corner —
+    /// see [`copy_inner_field_at`](Self::copy_inner_field_at) for why
+    /// this is not an offset.
+    pub fn copy_outer_field_at(
+        &mut self,
+        src_file_name: &str,
+        field_name: &str,
+        page_num: i32,
+        abscissa: f32,
+        ordinate: f32,
+    ) {
+        self.stage_outer(src_file_name, field_name, page_num, Some((abscissa, ordinate)));
+    }
+
+    /// Read the donor file and stage the copy.
     ///
-    /// What it waits on, precisely: copying a field means producing a
-    /// second field of the same concrete type, and the editor holds
-    /// only a `&dyn Field`. There is no downcast here, and the trait
-    /// object cannot be cloned either — a field owns a boxed
-    /// [`PdfAction`](crate::PdfAction), itself a trait object, so a
-    /// clone hook on the field would need one on every action type
-    /// under it. Reading the source field's entries is not enough: a
-    /// choice field's options and a button's mark are typed state, and
-    /// a copy that silently dropped them would be worse than none.
-    pub fn copy_outer_field_with_offset(&mut self, _field_name: &str, _new_name: &str, _page_num: i32, _offset_x: f32, _offset_y: f32) {
-        PENDING("form_field_configuration")
+    /// A file that cannot be read stages nothing and the save reports
+    /// no field — the same outcome as naming a field the donor does
+    /// not have, which is what the canonical does with an unreadable
+    /// path as well.
+    fn stage_outer(
+        &mut self,
+        src_file_name: &str,
+        field_name: &str,
+        page_num: i32,
+        corner: Option<(f32, f32)>,
+    ) {
+        let donor = std::fs::read(src_file_name).unwrap_or_default();
+        self.stage_copy(Some(donor), field_name, None, page_num, corner);
+    }
+
+    fn stage_copy(
+        &mut self,
+        donor: Option<Vec<u8>>,
+        field_name: &str,
+        new_name: Option<&str>,
+        page_num: i32,
+        corner: Option<(f32, f32)>,
+    ) {
+        if let Some(doc) = self.base.document.as_mut() {
+            doc.form_mut().stage_field_copy(crate::public::form::FieldCopy {
+                donor,
+                field_name: field_name.to_string(),
+                new_name: new_name.map(str::to_string),
+                page_number: page_num,
+                corner,
+            });
+        }
     }
     /// Apply the working [`facade`](Self::facade) to the named field —
     /// the same attributes [`add_field`](Self::add_field) applies to a
@@ -667,8 +715,28 @@ impl FormEditor {
     /// Remove the action the named field runs when activated, leaving
     /// the field itself in place. A field with none is unchanged.
     pub fn remove_field_action(&mut self, field_name: &str) {
-        if let Some(field) = self.field_mut(field_name) {
+        // The ACTIVATION action only — `/A`. Measured on the canonical:
+        // `RemoveFieldAction` took the activation script out and left the
+        // format and validate scripts in `/AA` in place.
+        //
+        // Both halves are needed. A loaded field's `/A` is not parsed
+        // into `on_activated`; it reaches the file through the verbatim
+        // carry that keeps a form rewrite from dropping loaded actions.
+        // Clearing `on_activated` alone would leave the carry to write
+        // the script back, and it would still run.
+        let found = if let Some(field) = self.field_mut(field_name) {
             field.clear_on_activated();
+            field.drop_carried(&[b"A"]);
+            true
+        } else {
+            false
+        };
+        if found {
+            if let Some(doc) = self.base.document.as_mut() {
+                // The superseded field object still holds the script;
+                // compaction takes it out.
+                doc.form_mut().note_removal();
+            }
         }
     }
     /// Add a submit button. No-op.

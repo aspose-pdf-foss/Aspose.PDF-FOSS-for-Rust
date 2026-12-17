@@ -77,6 +77,31 @@ pub enum AnnotationType {
 }
 
 impl AnnotationType {
+    /// Whether annotations of this type are markup annotations
+    /// (§12.5.6.2): the types whose `/T` is an author, not a field's name.
+    pub(crate) fn is_markup(self) -> bool {
+        matches!(
+            self,
+            AnnotationType::Text
+                | AnnotationType::Circle
+                | AnnotationType::Polygon
+                | AnnotationType::PolyLine
+                | AnnotationType::Line
+                | AnnotationType::Square
+                | AnnotationType::FreeText
+                | AnnotationType::Highlight
+                | AnnotationType::Underline
+                | AnnotationType::Squiggly
+                | AnnotationType::StrikeOut
+                | AnnotationType::Caret
+                | AnnotationType::Ink
+                | AnnotationType::FileAttachment
+                | AnnotationType::Sound
+                | AnnotationType::Redaction
+                | AnnotationType::Stamp
+        )
+    }
+
     /// The PDF `/Subtype` name for this annotation type. Most match
     /// the variant name; `Redaction` → `Redact` and `PDF3D` → `3D`
     /// per the PDF specification.

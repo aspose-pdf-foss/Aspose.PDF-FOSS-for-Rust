@@ -43,6 +43,7 @@ impl TextBuilder {
                 leaf_id: std::rc::Rc::clone(&self.leaf_id),
                 content,
                 fonts: vec![font],
+                            stamp: None,
             });
         }
     }
@@ -51,7 +52,26 @@ impl TextBuilder {
     /// position by `degrees` anticlockwise. Crate-internal: no
     /// canonical member asks for a rotated fragment, but the stamping
     /// facades carry a rotation and need a way to write it.
-    pub(crate) fn append_text_rotated(&self, fragment: &TextFragment, degrees: f64) {
+    /// Append `fragment` as a STAMP: its own Form XObject carrying
+    /// `placement.id` as `/StampId`, drawn inside an
+    /// `/Artifact … BDC … EMC` block.
+    ///
+    /// The fragment must be positioned at the ORIGIN; the placement
+    /// carries where it goes. The block's `cm` is then a pure
+    /// translation, which is what makes a later move absolute — see
+    /// [`crate::public::page_edits::StampPlacement`].
+    ///
+    /// Rotation stays INSIDE the form's content rather than going into
+    /// the `cm`. The reference implementation puts it in the matrix;
+    /// either draws the same marks, and keeping the `cm` a pure
+    /// translation means a move rewrites two numbers and cannot
+    /// disturb an angle.
+    pub(crate) fn append_stamp(
+        &self,
+        fragment: &TextFragment,
+        degrees: f64,
+        placement: crate::public::page_edits::StampPlacement,
+    ) {
         let ts = &fragment.text_state().state;
         let mut style = RunStyle::of(ts);
         style.rotation = (degrees != 0.0).then_some(degrees);
@@ -62,9 +82,11 @@ impl TextBuilder {
                 leaf_id: std::rc::Rc::clone(&self.leaf_id),
                 content,
                 fonts: vec![font],
+                stamp: Some(placement),
             });
         }
     }
+
 
     /// Append a laid-out paragraph, positioned within its box (or at its
     /// position when no box is set) with its alignment and indents.
@@ -168,6 +190,7 @@ impl TextBuilder {
                 leaf_id: std::rc::Rc::clone(&self.leaf_id),
                 content,
                 fonts,
+                            stamp: None,
             });
         }
     }

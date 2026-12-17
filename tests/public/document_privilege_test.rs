@@ -40,7 +40,8 @@ fn default_constructed_equals_forbid_all() {
 fn allow_all_sets_every_flag() {
     let a = DocumentPrivilege::allow_all();
     assert!(a.allow_print());
-    assert!(a.allow_degraded_printing());
+    // Full-quality printing: not limited to degraded.
+    assert!(!a.allow_degraded_printing());
     assert!(a.allow_modify_contents());
     assert!(a.allow_copy());
     assert!(a.allow_modify_annotations());
@@ -64,7 +65,8 @@ fn preset_isolation() {
     let dp = DocumentPrivilege::degraded_printing();
     assert!(dp.allow_degraded_printing());
     assert_eq!(dp.print_allow_level(), 1);
-    assert!(!dp.allow_print());
+    // Degraded printing is printing, limited.
+    assert!(dp.allow_print());
 
     let c = DocumentPrivilege::copy();
     assert!(c.allow_copy());

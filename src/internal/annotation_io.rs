@@ -60,6 +60,12 @@ pub(crate) enum Entry {
     Name(String),
     /// A literal string — `/OverlayText`.
     Text(String),
+    /// A TEXT string (§7.9.2.2) — what a person reads, in any script: a
+    /// comment's author, a form option's label, a button's caption.
+    /// Written as the canonical writes an annotation's text — PDFDoc-
+    /// Encoding when it fits, else UTF-16BE behind `FE FF` (`text_string`
+    /// trap 3) — never as bare UTF-8.
+    TextString(String),
     /// A flat number array — `/C`, `/L`, `/QuadPoints`, `/Vertices`.
     Reals(Vec<f64>),
     /// An array of number arrays — `/InkList`, one entry per stroke.
@@ -72,6 +78,10 @@ pub(crate) enum Entry {
     /// An array of anything — `/Opt` holds a text string or a
     /// two-string array per option (§12.7.4.4), `/I` holds integers.
     Array(Vec<Entry>),
+    /// A go-to action's `/D`, as the destination's text form: an
+    /// explicit destination is written as its array, a named one as a
+    /// string (`action_destination`).
+    Destination(String),
 }
 
 impl Entry {
@@ -82,6 +92,9 @@ impl Entry {
             Entry::Bool(b) => Value::Bool(*b),
             Entry::Name(s) => Value::Name(s.clone().into_bytes()),
             Entry::Text(s) => Value::String(s.clone().into_bytes()),
+            Entry::Destination(s) => super::action_destination::array(s)
+                .unwrap_or_else(|| Value::String(s.clone().into_bytes())),
+            Entry::TextString(s) => Value::String(super::text_string::encode_compact(s)),
             Entry::Reals(v) => Value::Array(v.iter().map(|x| Value::Real(*x)).collect()),
             Entry::RealGroups(groups) => Value::Array(
                 groups
@@ -117,41 +130,55 @@ pub(crate) fn parse_page_annots(bytes: &[u8], leaf_id: u32) -> Vec<AnnotData> {
     let mut out = Vec::new();
     for a in &annots {
         let Some(dict) = resolve(&objs, a) else { continue };
-        let subtype = match dict_get(&dict, b"Subtype") {
-            Some(Value::Name(n)) => String::from_utf8_lossy(&n).into_owned(),
-            _ => continue,
-        };
-        let rect = match dict_get(&dict, b"Rect") {
-            Some(Value::Array(r)) if r.len() == 4 => {
-                [num(&r[0]), num(&r[1]), num(&r[2]), num(&r[3])]
-            }
-            _ => [0.0; 4],
-        };
-        let contents = string_field(&dict, b"Contents");
-        let name = string_field(&dict, b"NM");
-        let carried: Vec<(Vec<u8>, Value)> = match &dict {
-            Value::Dict(entries) => entries
-                .iter()
-                .filter(|(key, _)| !MODELLED_KEYS.contains(&key.as_slice()))
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
-        };
-        let marks_name = match dict_get(&dict, b"MN") {
-            Some(Value::Name(n)) => String::from_utf8_lossy(&n).into_owned(),
-            _ => String::new(),
-        };
-        out.push(AnnotData {
-            subtype,
-            rect,
-            contents,
-            name,
-            marks_name,
-            entries: Vec::new(),
-            carried,
-        });
+        if let Some(data) = annot_data_from_dict(&dict) {
+            out.push(data);
+        }
     }
     out
+}
+
+/// One annotation dictionary as the writer's record, or `None` when it
+/// carries no `/Subtype` and so names no annotation at all.
+///
+/// Shared with [`fdf_io`](super::fdf_io), which reads the same
+/// dictionaries out of an FDF file rather than a page's `/Annots`. The
+/// subtlety worth having in one place is `carried`: everything the
+/// model does not name travels verbatim, which is what stops a rewrite
+/// from stripping an appearance stream, a popup or a reply chain.
+pub(crate) fn annot_data_from_dict(dict: &Value) -> Option<AnnotData> {
+    let subtype = match dict_get(dict, b"Subtype") {
+        Some(Value::Name(n)) => String::from_utf8_lossy(&n).into_owned(),
+        _ => return None,
+    };
+    let rect = match dict_get(dict, b"Rect") {
+        Some(Value::Array(r)) if r.len() == 4 => {
+            [num(&r[0]), num(&r[1]), num(&r[2]), num(&r[3])]
+        }
+        _ => [0.0; 4],
+    };
+    let contents = string_field(dict, b"Contents");
+    let name = string_field(dict, b"NM");
+    let carried: Vec<(Vec<u8>, Value)> = match dict {
+        Value::Dict(entries) => entries
+            .iter()
+            .filter(|(key, _)| !MODELLED_KEYS.contains(&key.as_slice()))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let marks_name = match dict_get(dict, b"MN") {
+        Some(Value::Name(n)) => String::from_utf8_lossy(&n).into_owned(),
+        _ => String::new(),
+    };
+    Some(AnnotData {
+        subtype,
+        rect,
+        contents,
+        name,
+        marks_name,
+        entries: Vec::new(),
+        carried,
+    })
 }
 
 // ---- Write -----------------------------------------------------------
@@ -181,10 +208,10 @@ pub(crate) fn append(bytes: &[u8], pages: &[(u32, Vec<AnnotData>)]) -> Option<Ve
                 (b"P".to_vec(), Value::Ref { id: *leaf_id, gen: 0 }),
             ];
             if !a.contents.is_empty() {
-                dict.push((b"Contents".to_vec(), Value::String(a.contents.clone().into_bytes())));
+                dict.push((b"Contents".to_vec(), Value::String(super::text_string::encode_compact(&a.contents))));
             }
             if !a.name.is_empty() {
-                dict.push((b"NM".to_vec(), Value::String(a.name.clone().into_bytes())));
+                dict.push((b"NM".to_vec(), Value::String(super::text_string::encode_compact(&a.name))));
             }
             for (key, entry) in &a.entries {
                 dict.push((key.as_bytes().to_vec(), entry.to_value()));
@@ -208,6 +235,7 @@ pub(crate) fn append(bytes: &[u8], pages: &[(u32, Vec<AnnotData>)]) -> Option<Ve
     if dirty.is_empty() {
         return Some(bytes.to_vec());
     }
+    super::action_destination::resolve_all(bytes, &mut dirty);
     pdf_writer_incremental::append_incremental(bytes, &dirty).ok()
 }
 
@@ -259,9 +287,21 @@ fn num(v: &Value) -> f64 {
     }
 }
 
+/// A PDF text string entry, decoded per §7.9.2.2.
+///
+/// `from_utf8_lossy` was wrong here: a text string is UTF-16BE behind a
+/// `FE FF` BOM, UTF-8 behind `EF BB BF`, or PDFDocEncoded — never
+/// plain UTF-8 by assumption. Any annotation whose `/Contents` or
+/// `/NM` was written by a producer that used the UTF-16BE form came
+/// back as mojibake, and the mojibake then travelled into every
+/// surface that reads an annotation's text.
+///
+/// The decoder itself lives with the XFDF serialiser, which is the
+/// primitive whose anchor specifies it; this is the reader's one
+/// caller.
 fn string_field(v: &Value, key: &[u8]) -> String {
     match dict_get(v, key) {
-        Some(Value::String(b)) => String::from_utf8_lossy(&b).into_owned(),
+        Some(Value::String(b)) => super::text_string::decode(&b),
         _ => String::new(),
     }
 }

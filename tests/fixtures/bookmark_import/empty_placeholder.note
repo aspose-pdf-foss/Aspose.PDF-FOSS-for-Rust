@@ -1,0 +1,3 @@
+DIVERGENCE (trap 7). A bare `<Title />` with NO attributes is what the
+writer emits for a document with no bookmarks. The canonical imports it as one
+nameless bookmark; this yields nothing, closing the round trip.

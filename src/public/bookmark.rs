@@ -37,14 +37,14 @@ impl Default for Bookmark {
             child_items: Bookmarks::new(),
             destination: String::new(),
             italic_flag: false,
-            level: 1,
+            level: 0,
             page_display: String::new(),
             page_display_bottom: 0,
             page_display_left: 0,
             page_display_right: 0,
             page_display_top: 0,
             page_display_zoom: 0,
-            page_number: 1,
+            page_number: 0,
             remote_file: String::new(),
             title: String::new(),
             open: false,
@@ -78,7 +78,8 @@ macro_rules! bool_prop {
 }
 
 impl Bookmark {
-    /// Construct a default bookmark (page 1, level 1).
+    /// Construct a default bookmark: page 0 — no page, so no
+    /// destination — and level 0, the canonical defaults.
     pub fn new() -> Self {
         Self::default()
     }
@@ -127,8 +128,8 @@ mod tests {
     fn defaults_and_roundtrip() {
         let mut bm = Bookmark::new();
         assert!(bm.title().is_empty());
-        assert_eq!(bm.page_number(), 1);
-        assert_eq!(bm.level(), 1);
+        assert_eq!(bm.page_number(), 0);
+        assert_eq!(bm.level(), 0);
         assert!(!bm.bold_flag() && !bm.italic_flag() && !bm.open());
 
         bm.set_title("Chapter 1");

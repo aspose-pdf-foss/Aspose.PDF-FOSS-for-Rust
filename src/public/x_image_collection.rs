@@ -23,6 +23,11 @@ pub struct XImageCollection {
     items: Rc<RefCell<Vec<XImage>>>,
     next_id: Rc<Cell<usize>>,
     dirty: Rc<Cell<bool>>,
+    /// Whether an image was REMOVED — its stream stays in the file
+    /// unless the save compacts; measured. `replace` does NOT set it:
+    /// a replacement served by an append keeps a signature valid, and
+    /// widening it would change that.
+    removed: Rc<Cell<bool>>,
 }
 
 impl std::fmt::Debug for XImageCollection {
@@ -108,12 +113,17 @@ impl XImageCollection {
         if index < items.len() {
             items.remove(index);
             self.dirty.set(true);
+            self.removed.set(true);
         }
     }
 
     /// Delete the image with the given resource name.
     pub fn delete_by_name(&self, name: &str) {
+        let before = self.items.borrow().len();
         self.items.borrow_mut().retain(|i| i.name() != name);
+        if self.items.borrow().len() != before {
+            self.removed.set(true);
+        }
         self.dirty.set(true);
     }
 
@@ -134,6 +144,11 @@ impl XImageCollection {
 
     /// Delete every image.
     pub fn delete_all(&self) {
+        // Only a deletion that removed something asks for a rewrite: a
+        // rewrite refuses on a signed document, and a no-op must not.
+        if !self.items.borrow().is_empty() {
+            self.removed.set(true);
+        }
         self.items.borrow_mut().clear();
         self.dirty.set(true);
     }
@@ -159,7 +174,13 @@ impl XImageCollection {
         if let Some(pos) = items.iter().position(|i| i == image) {
             items.remove(pos);
             self.dirty.set(true);
+            self.removed.set(true);
         }
+    }
+
+    /// Whether an image was removed since load.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed.get()
     }
 
     /// The number of images.

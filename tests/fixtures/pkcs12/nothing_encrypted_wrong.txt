@@ -1,0 +1,4 @@
+# canonical: refuses — CryptographicException: The certificate data cannot be read with the provided password, the password may be incorrect.
+# T2: nothing to decrypt — only the MAC can say no
+password|wrong
+expect|refused|wrong_password

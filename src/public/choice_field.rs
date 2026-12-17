@@ -42,11 +42,11 @@ pub(crate) fn choice_entries(
             .filter_map(|i| choice.options.at(i))
             .map(|o| {
                 if o.name().is_empty() || o.name() == o.value() {
-                    Entry::Text(o.value().to_string())
+                    Entry::TextString(o.value().to_string())
                 } else {
                     Entry::Array(vec![
-                        Entry::Text(o.value().to_string()),
-                        Entry::Text(o.name().to_string()),
+                        Entry::TextString(o.value().to_string()),
+                        Entry::TextString(o.name().to_string()),
                     ])
                 }
             })

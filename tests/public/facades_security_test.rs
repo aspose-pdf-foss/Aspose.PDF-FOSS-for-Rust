@@ -231,19 +231,45 @@ fn signature_certificate_and_appearance_round_trip() {
     assert_eq!(sig.signature_appearance(), "appearance.png");
 }
 
+/// Signature removal used to panic here on `signature_revision_rewrite`,
+/// with a comment saying it "means rewriting the revision that carries
+/// it". Measured, removal does NOT rewrite revisions — the reference
+/// implementation emits one `startxref` and one `%%EOF` — so the
+/// capability name promised machinery the operation never needed. What
+/// it did need was a full-document writer, which arrived with the
+/// redaction fix.
+///
+/// The behaviour over a real signature is gated in
+/// `signature_remove_test`; here the point is the refusal a caller
+/// meets on a document with no signature of that name.
 #[test]
-#[should_panic(expected = "signature_revision_rewrite")]
-fn signature_removal_is_pending() {
-    // Removing a signature means rewriting the revision that carries it.
+fn removing_a_signature_that_is_not_there_is_refused() {
     let mut sig = PdfFileSignature::with_document(Document::open(hello_world_pdf()).unwrap());
     sig.remove_signature("Sig1");
+    let err = sig.save_to_file(common::unique_temp("nosig.pdf")).unwrap_err();
+    assert!(
+        format!("{err}").contains("no signature field"),
+        "the refusal names what was not found: {err}"
+    );
 }
 
+/// Removing usage rights from a document that has none changes
+/// nothing, and in particular does NOT rewrite: a rewrite moves every
+/// byte and would invalidate any signature in the document.
 #[test]
-#[should_panic(expected = "signature_revision_rewrite")]
-fn signature_usage_rights_removal_is_pending() {
-    let mut sig = PdfFileSignature::with_document(Document::open(hello_world_pdf()).unwrap());
-    sig.remove_usage_rights();
+fn removing_usage_rights_from_a_document_without_them_is_a_no_op() {
+    let src = std::fs::read(hello_world_pdf()).unwrap();
+    let out = common::unique_temp("nour.pdf");
+    {
+        let mut sig = PdfFileSignature::with_document_and_output(
+            Document::open(hello_world_pdf()).unwrap(),
+            out.to_string_lossy().into_owned(),
+        );
+        assert!(!sig.contains_usage_rights());
+        sig.remove_usage_rights();
+        sig.save().expect("save");
+    }
+    assert_eq!(std::fs::read(&out).unwrap(), src, "byte-identical");
 }
 
 #[test]
@@ -271,13 +297,7 @@ fn signature_sign_adds_readable_signature() {
             out.clone(),
         );
         sig.set_certificate("test.pfx", "pw");
-        sig.sign(
-            "Signature1",
-            "I approve this document",
-            "signer@example.com",
-            "Prague",
-            &PKCS7::new(),
-        );
+        sig.sign_on_page(1, "I approve this document", "signer@example.com", "Prague", false, &aspose_pdf_foss::Rectangle::new(0.0, 0.0, 0.0, 0.0, true), &PKCS7::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD));
         sig.save().unwrap();
     }
 
@@ -312,7 +332,7 @@ fn signature_byte_range_and_contents_well_formed() {
             Document::open(hello_world_pdf()).unwrap(),
             out.clone(),
         );
-        sig.sign_simple("Signature1", &PKCS7::new());
+        sig.sign_on_page(1, "", "", "", false, &aspose_pdf_foss::Rectangle::new(0.0, 0.0, 0.0, 0.0, true), &PKCS7::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD));
         sig.save().unwrap();
     }
 
@@ -366,7 +386,9 @@ fn signature_openssl_verifies_embedded_pkcs7() {
             Document::open(hello_world_pdf()).unwrap(),
             out.clone(),
         );
-        sig.sign("Signature1", "openssl-verify", "x@y.z", "Earth", &PKCS7::new());
+        // Detached: openssl is handed the covered bytes as the content.
+        let detached = aspose_pdf_foss::PKCS7Detached::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD);
+        sig.sign_on_page(1, "openssl-verify", "x@y.z", "Earth", false, &aspose_pdf_foss::Rectangle::new(0.0, 0.0, 0.0, 0.0, true), &detached);
         sig.save().unwrap();
     }
 
@@ -677,20 +699,20 @@ fn a_signature_carries_the_date_it_was_given() {
             Document::open(hello_world_pdf()).unwrap(),
             out.clone(),
         );
-        sig.sign("sig", "why", "who", "where", cert);
+        sig.sign_on_page(1, "why", "who", "where", false, &aspose_pdf_foss::Rectangle::new(0.0, 0.0, 0.0, 0.0, true), cert);
         sig.save().unwrap();
         let bytes = std::fs::read(&out).unwrap();
         let _ = std::fs::remove_file(&out);
         String::from_utf8_lossy(&bytes).into_owned()
     };
 
-    let mut dated = Signature::new();
+    let mut dated = Signature::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD.into());
     dated.set_date(DateTime::new(2026, 10, 2, 11, 30, 15));
     let text = signed(&dated);
     assert!(text.contains("/M (D:20261002113015Z)"), "the date given");
     assert!(text.contains("/Reason (why)"), "and the argument metadata");
 
-    let undated = signed(&Signature::new());
+    let undated = signed(&Signature::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD.into()));
     assert!(undated.contains("/Type /Sig"), "the signature is still written");
     assert!(!undated.contains("/M ("), "with no invented date");
 }
@@ -704,14 +726,14 @@ fn the_signature_placeholder_is_sized_from_the_signature() {
     use aspose_pdf_foss::Signature;
 
     let placeholder_len = |bytes: i32| {
-        let mut cert = Signature::new();
+        let mut cert = Signature::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD.into());
         cert.set_default_signature_length(bytes);
         let out = tmp("siglen.pdf");
         let mut sig = PdfFileSignature::with_document_and_output(
             Document::open(hello_world_pdf()).unwrap(),
             out.clone(),
         );
-        sig.sign("sig", "", "", "", &cert);
+        sig.sign_on_page(1, "", "", "", false, &aspose_pdf_foss::Rectangle::new(0.0, 0.0, 0.0, 0.0, true), &cert);
         sig.save().unwrap();
         let saved = std::fs::read(&out).unwrap();
         let _ = std::fs::remove_file(&out);
@@ -729,20 +751,21 @@ fn the_signature_placeholder_is_sized_from_the_signature() {
 /// cover: a PKCS#7 too long for its placeholder used to be truncated,
 /// leaving a /Contents that looks well-formed and fails to verify, and
 /// the signer now refuses instead. Reaching that path needs a
-/// certificate whose signature exceeds the floor, which the bundled one
-/// cannot produce — so the guard is asserted by reading it, not here.
+/// certificate whose signature exceeds the floor, which no certificate
+/// in the PKCS#12 corpus produces — so the guard is asserted by reading
+/// it, not here.
 #[test]
 fn a_tiny_length_request_is_raised_to_the_floor() {
     use aspose_pdf_foss::Signature;
 
-    let mut cert = Signature::new();
+    let mut cert = Signature::with_certificate(common::pfx("default_aes"), common::PFX_PASSWORD.into());
     cert.set_default_signature_length(1);
     let out = tmp("sigfloor.pdf");
     let mut sig = PdfFileSignature::with_document_and_output(
         Document::open(hello_world_pdf()).unwrap(),
         out.clone(),
     );
-    sig.sign("sig", "", "", "", &cert);
+    sig.sign_on_page(1, "", "", "", false, &aspose_pdf_foss::Rectangle::new(0.0, 0.0, 0.0, 0.0, true), &cert);
     sig.save().unwrap();
     let saved = std::fs::read(&out).unwrap();
     let _ = std::fs::remove_file(&out);

@@ -87,6 +87,29 @@ pub fn append_incremental(
     original: &[u8],
     dirty: &[DirtyObject],
 ) -> Result<Vec<u8>, Error> {
+    append_with(original, dirty, None)
+}
+
+/// As [`append_incremental`], with the new trailer's `/Info` pointing at
+/// `info_id`.
+///
+/// The plain form copies `/Info` from the ORIGINAL trailer, so it can
+/// never give `/Info` to a document that had none — which is why a
+/// document without one could not have its information set at all.
+/// The canonical creates `/Info` when it is absent, measured.
+pub(crate) fn append_incremental_with_info(
+    original: &[u8],
+    dirty: &[DirtyObject],
+    info_id: u32,
+) -> Result<Vec<u8>, Error> {
+    append_with(original, dirty, Some(info_id))
+}
+
+fn append_with(
+    original: &[u8],
+    dirty: &[DirtyObject],
+    info_override: Option<u32>,
+) -> Result<Vec<u8>, Error> {
     validate_dirty(dirty)?;
 
     let orig_startxref = find_original_startxref(original)?;
@@ -157,6 +180,12 @@ pub fn append_incremental(
     // even if the original carried different values.
     write_ascii(&mut out, &format!("trailer\n<< /Size {new_size} /Prev {orig_startxref}"));
     for key in [b"Root".as_slice(), b"Info".as_slice(), b"ID".as_slice()] {
+        if key == b"Info" {
+            if let Some(id) = info_override {
+                write_ascii(&mut out, &format!(" /Info {id} 0 R"));
+                continue;
+            }
+        }
         if let Some(v) = lookup(&trailer_dict, key) {
             write_ascii(&mut out, " /");
             out.extend_from_slice(key);
@@ -309,7 +338,9 @@ fn read_size(trailer: &[(Vec<u8>, Value)]) -> i64 {
 // Value serialiser — inverse of objects::parse_object
 // ============================================================
 
-fn serialize_value(out: &mut Vec<u8>, v: &Value) {
+/// Shared with `pdf_writer_full`, so the two writers agree about how
+/// a value is spelled and a fixture can be compared across them.
+pub(crate) fn serialize_value(out: &mut Vec<u8>, v: &Value) {
     match v {
         Value::Null => write_ascii(out, "null"),
         Value::Bool(b) => write_ascii(out, if *b { "true" } else { "false" }),
@@ -348,7 +379,9 @@ fn serialize_value(out: &mut Vec<u8>, v: &Value) {
 // Emit a top-level stream object: augmented header (with
 // /Length overridden to body.len() for honesty) + the
 // `\nstream\n<body>\nendstream` framing.
-fn serialize_stream(out: &mut Vec<u8>, dict: &[(Vec<u8>, Value)], body: &[u8]) {
+/// Shared with `pdf_writer_full`. Recomputes `/Length` from the
+/// body, which is the anchor's trap 3 satisfied by reuse.
+pub(crate) fn serialize_stream(out: &mut Vec<u8>, dict: &[(Vec<u8>, Value)], body: &[u8]) {
     let mut augmented: Vec<(Vec<u8>, Value)> =
         Vec::with_capacity(dict.len() + 1);
     let mut length_set = false;
@@ -423,7 +456,7 @@ fn serialize_literal_string(out: &mut Vec<u8>, bytes: &[u8]) {
 
 // PDF §7.3.7 — `<<\n  /key value\n  /key value\n>>`.
 // Empty dict: `<< >>`.
-fn serialize_dict(out: &mut Vec<u8>, entries: &[(Vec<u8>, Value)]) {
+pub(crate) fn serialize_dict(out: &mut Vec<u8>, entries: &[(Vec<u8>, Value)]) {
     if entries.is_empty() {
         write_ascii(out, "<< >>");
         return;

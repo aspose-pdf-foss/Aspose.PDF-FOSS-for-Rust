@@ -1,0 +1,17 @@
+# Expected records for the xfdf_import freeze gate.
+#
+# One record per line, fields separated by a TAB:
+#   <element>  <page_index>  a:<name>=<value> ...  c:<child>=<text> ...
+#
+# Attributes are sorted by name and their values are DECODED — the entity
+# and character-reference handling is pinned here rather than implied.
+# Inside a value, a tab is written \t, a newline \n and a backslash \\,
+# so a literal tab in an attribute survives this format.
+#
+# A sole line "!refused" means the reader must REFUSE the document. An
+# empty file (no data lines at all) means it must read it and produce no
+# records — a distinction zero lines alone cannot carry, which is what
+# writing the gate driver against this format exposed.
+square	0	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=sq-p1	a:page=0	a:rect=10,10,20,20	c:contents=square on page 1
+square	1	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=sq-p2	a:page=1	a:rect=10,10,20,20	c:contents=square on page 2
+square	2	a:creationdate=D:20261116100000+01'00'	a:date=D:20261116103000+01'00'	a:flags=print	a:name=sq-p3	a:page=2	a:rect=10,10,20,20	c:contents=square on page 3

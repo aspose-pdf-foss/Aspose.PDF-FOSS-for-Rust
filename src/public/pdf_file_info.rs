@@ -32,6 +32,16 @@ pub struct PdfFileInfo {
     base: FacadeBase,
     input_file: String,
     use_strict_validation: bool,
+    /// Set when the file is encrypted and the password given (or the
+    /// empty one) does not open it: nothing is bound, but the file is
+    /// still known to be encrypted.
+    locked: Option<Locked>,
+}
+
+/// An encrypted file the facade could not open.
+#[derive(Debug, Clone, Copy)]
+struct Locked {
+    needs_open_password: bool,
 }
 
 macro_rules! info_string_prop {
@@ -59,23 +69,54 @@ impl PdfFileInfo {
         Self::default()
     }
 
-    /// Construct and bind to a PDF file on disk.
+    /// Construct and bind to a PDF file on disk. An encrypted file
+    /// opens only when its user password is empty; otherwise see
+    /// [`with_file_and_password`](Self::with_file_and_password).
     pub fn with_file(path: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::with_file_and_password(path, "")
+    }
+
+    /// Construct and bind to the PDF file at `path`, opening it with
+    /// `password` (user or owner). Mirrors the canonical
+    /// `PdfFileInfo(string, string)` constructor.
+    ///
+    /// A wrong password does not fail the construction: nothing is
+    /// bound ([`is_pdf_file`](Self::is_pdf_file) is false), the
+    /// [`password_type`](Self::password_type) is
+    /// [`PasswordType::Inaccessible`], and the file still reports
+    /// [`is_encrypted`](Self::is_encrypted) — its `/Encrypt` entry is
+    /// readable without a password. An unreadable or non-PDF file is
+    /// still an error.
+    pub fn with_file_and_password(path: impl AsRef<Path>, password: &str) -> Result<Self, Error> {
         let path_ref = path.as_ref();
-        let document = Document::open(path_ref)?;
-        Ok(Self {
-            base: FacadeBase { document: Some(document) },
-            input_file: path_ref.to_string_lossy().into_owned(),
-            use_strict_validation: false,
-        })
+        let input_file = path_ref.to_string_lossy().into_owned();
+        match Document::open_with_password(path_ref, password) {
+            Ok(document) => Ok(Self {
+                base: FacadeBase { document: Some(document) },
+                input_file,
+                ..Self::default()
+            }),
+            Err(e) => {
+                let bytes = std::fs::read(path_ref)?;
+                if !crate::internal::document_encrypt::is_encrypted(&bytes) {
+                    return Err(e);
+                }
+                Ok(Self {
+                    input_file,
+                    locked: Some(Locked {
+                        needs_open_password: crate::internal::document_encrypt::needs_open_password(&bytes),
+                    }),
+                    ..Self::default()
+                })
+            }
+        }
     }
 
     /// Construct and bind to an in-memory [`Document`].
     pub fn with_document(document: Document) -> Self {
         Self {
             base: FacadeBase { document: Some(document) },
-            input_file: String::new(),
-            use_strict_validation: false,
+            ..Self::default()
         }
     }
 
@@ -93,10 +134,11 @@ impl PdfFileInfo {
         self.base.document.is_some()
     }
 
-    /// Whether the bound document is encrypted (always false in the
-    /// shipped subset — encrypted open is a follow-on).
+    /// Whether the file is encrypted — the bound document, or a file
+    /// the password given could not open. (The canonical throws for
+    /// the latter; the answer is known from the file's trailer.)
     pub fn is_encrypted(&self) -> bool {
-        false
+        self.locked.is_some() || self.base.document.as_ref().is_some_and(|d| d.is_encrypted())
     }
 
     /// The number of pages (0 when unbound).
@@ -123,18 +165,36 @@ impl PdfFileInfo {
         &self.input_file
     }
 
-    /// The password kind the document was opened with.
+    /// The password kind the document was opened with:
+    /// [`PasswordType::User`] or [`PasswordType::Owner`] for an encrypted
+    /// file (a password that is both is the user's — the user check
+    /// comes first), [`PasswordType::Inaccessible`] when the password
+    /// given does not open it, [`PasswordType::None`] for a plain file.
     pub fn password_type(&self) -> PasswordType {
-        PasswordType::None
+        if self.locked.is_some() {
+            return PasswordType::Inaccessible;
+        }
+        match self.base.document.as_ref() {
+            Some(d) if d.opened_handler().is_some() => {
+                if d.opened_as_owner() { PasswordType::Owner } else { PasswordType::User }
+            }
+            _ => PasswordType::None,
+        }
     }
 
-    /// Whether the document has an open (user) password.
+    /// Whether the document needs a password to open: it is encrypted
+    /// and its user password is not empty.
     pub fn has_open_password(&self) -> bool {
-        false
+        match (self.locked, self.base.document.as_ref()) {
+            (Some(locked), _) => locked.needs_open_password,
+            (None, Some(d)) => d.opened_handler().is_some_and(|h| h.needs_open_password()),
+            (None, None) => false,
+        }
     }
-    /// Whether the document has an edit (owner) password.
+    /// Whether the document has an edit (owner) password — every
+    /// encrypted document has one.
     pub fn has_edit_password(&self) -> bool {
-        false
+        self.locked.is_some() || self.base.document.as_ref().is_some_and(|d| d.opened_handler().is_some())
     }
 
     /// Clear the `/Info` dictionary.
@@ -202,7 +262,7 @@ impl PdfFileInfo {
         let Some(doc) = self.base.document.as_ref() else {
             return String::new();
         };
-        let head = &doc.internal_bytes()[..doc.internal_bytes().len().min(16)];
+        let head = &doc.stored_bytes()[..doc.stored_bytes().len().min(16)];
         let s = String::from_utf8_lossy(head);
         s.strip_prefix("%PDF-")
             .map(|rest| rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect())

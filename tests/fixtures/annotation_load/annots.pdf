@@ -1,0 +1,41 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << >> /Annots [5 0 R 6 0 R 7 0 R] >>
+endobj
+4 0 obj
+<< /Length 0 >>
+stream
+
+endstream
+endobj
+5 0 obj
+<< /Type /Annot /Subtype /Text /Rect [100 700 120 720] /P 3 0 R /C [1 0 0] /M (D:20240102030405+01'00') /F 4 /Border [0 0 2] /NM (note-1) /Contents (hello) /T (Jˆrg) /Subj (CafÈ) /CA 0.5 >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Square /Rect [100 600 200 650] /P 3 0 R /C [0 0 1] /BS << /W 3 >> /F 6 /M (D:20231231235959Z) >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Widget /Rect [100 500 120 520] /P 3 0 R /AS /Off >>
+endobj
+xref
+0 8
+0000000000 65535 f
+0000000015 00000 n
+0000000064 00000 n
+0000000121 00000 n
+0000000253 00000 n
+0000000302 00000 n
+0000000507 00000 n
+0000000645 00000 n
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+738
+%%EOF

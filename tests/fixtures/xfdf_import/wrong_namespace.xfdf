@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xfdf xmlns="http://example.org/other">
+ <annots>
+  <square page="0" color="#FF0000" date="D:20261124103000+01'00'" flags="print" name="wrongns" rect="10,10,60,60" title="Auth">
+    <contents>body</contents>
+  </square>
+ </annots>
+</xfdf>

@@ -59,6 +59,9 @@ pub struct Metadata {
     /// whether to emit a fresh `/Metadata` stream. Source-side
     /// population (`from_xmp_packet`) keeps it false.
     dirty: bool,
+    /// Whether an entry was REMOVED — the old packet stays in the file
+    /// unless the save compacts; measured.
+    removed: bool,
 }
 
 impl Metadata {
@@ -196,8 +199,14 @@ impl Metadata {
         let removed = self.entries.remove(key).is_some();
         if removed {
             self.dirty = true;
+            self.removed = true;
         }
         removed
+    }
+
+    /// Whether an entry was removed since load.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed
     }
 
     /// Borrow the value under `key`, if any.

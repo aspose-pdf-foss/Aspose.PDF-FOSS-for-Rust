@@ -205,6 +205,9 @@ impl HasBase for FreeTextAnnotation {
     fn markup_base(&self) -> Option<&crate::public::markup_annotation::MarkupBase> {
         Some(&self.markup)
     }
+    fn markup_base_mut(&mut self) -> Option<&mut crate::public::markup_annotation::MarkupBase> {
+        Some(&mut self.markup)
+    }
     fn pdf_entries(&self) -> Vec<(&'static str, crate::internal::annotation_io::Entry)> {
         use crate::internal::annotation_io::Entry;
         // §12.5.6.6 Table 174. /DA is the one entry the table marks
@@ -219,7 +222,7 @@ impl HasBase for FreeTextAnnotation {
             out.push(("Q", Entry::Int(self.justification as i64)));
         }
         if !self.default_style.is_empty() {
-            out.push(("DS", Entry::Text(self.default_style.clone())));
+            out.push(("DS", Entry::TextString(self.default_style.clone())));
         }
         if let Some(intent) = free_text_intent_name(self.intent) {
             out.push(("IT", Entry::Name(intent.to_string())));

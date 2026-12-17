@@ -16,6 +16,8 @@ pub struct PageLabelCollection {
     /// Set when mutated, so `Document::save` knows to (re)write the
     /// catalog's `/PageLabels` number tree.
     dirty: bool,
+    /// Whether a label was REMOVED.
+    removed: bool,
 }
 
 impl PageLabelCollection {
@@ -65,7 +67,20 @@ impl PageLabelCollection {
     /// Returns `true` when a range was removed, `false` when none
     /// began there.
     pub fn remove_label(&mut self, page_index: i32) -> bool {
-        self.ranges.remove(&page_index).is_some()
+        // Both flags: without `dirty` the save sees a clean collection
+        // and the label stays in the file; `removed` has the save compact
+        // the old range out.
+        let removed = self.ranges.remove(&page_index).is_some();
+        if removed {
+            self.dirty = true;
+            self.removed = true;
+        }
+        removed
+    }
+
+    /// Whether a label was removed since load.
+    pub(crate) fn has_removed(&self) -> bool {
+        self.removed
     }
 
     /// The start indices of every range, in ascending order.
